@@ -1,17 +1,39 @@
 const state = {
-    token: localStorage.getItem('token') || null
+    token: localStorage.getItem('token') || null,
+    onUnauthorized: null
 };
+
+export function setOnUnauthorized(handler) {
+    state.onUnauthorized = handler;
+}
+
+function formatErrorDetail(detail, fallback) {
+    if (!detail) return fallback;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+        const msgs = detail.map(d => (d && d.msg ? d.msg : String(d))).filter(Boolean);
+        return msgs.length ? msgs.join('; ') : fallback;
+    }
+    return String(detail);
+}
 
 async function authFetch(url, options = {}) {
     if (!options.headers) options.headers = {};
     if (state.token) {
         options.headers['Authorization'] = `Bearer ${state.token}`;
     }
-    
+
     const res = await fetch(url, options);
     if (res.status === 401) {
         logout();
-        throw new Error("Unauthorized");
+        if (typeof state.onUnauthorized === 'function') {
+            state.onUnauthorized();
+        }
+        throw new Error("Sesja wygasła — zaloguj się ponownie");
+    }
+    if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(formatErrorDetail(errData.detail, `Błąd serwera (${res.status})`));
     }
     return res;
 }

@@ -10,6 +10,9 @@ export default {
             <button v-if="userRole === 'admin'" @click="$emit('create-account')" class="text-blue-400 text-sm font-bold">+ Dodaj</button>
         </div>
         <div class="grid gap-4">
+            <div v-if="accounts.length === 0" class="glass-panel p-8 rounded-2xl text-center text-slate-400 text-sm">
+                Brak dodanych kont.
+            </div>
             <div v-for="acc in accounts" :key="acc.id" class="glass-panel p-5 rounded-2xl border-l-4" :class="acc.is_savings ? 'border-purple-500' : 'border-blue-500'">
                 <div class="flex justify-between items-center">
                     <div>
@@ -25,8 +28,8 @@ export default {
                              Kod importu CSV zostaje jako backup - by przywrócić przycisk,
                              zmień v-if z powrotem na userRole === 'admin'. -->
                         <button v-if="false" @click="$emit('trigger-import', acc.id)" class="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-yellow-400 transition-colors" title="Importuj CSV">📥</button>
-                        <button v-if="userRole === 'admin'" @click="$emit('edit-account', acc)" class="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-blue-400 transition-colors">✏️</button>
-                        <button v-if="userRole === 'admin'" @click="$emit('delete-account', acc.id)" class="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-red-500 transition-colors">🗑️</button>
+                        <button v-if="userRole === 'admin'" @click="$emit('edit-account', acc)" class="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-blue-400 transition-colors" title="Edytuj konto" aria-label="Edytuj konto">✏️</button>
+                        <button v-if="userRole === 'admin'" @click="$emit('delete-account', acc.id)" class="p-2 bg-slate-800 rounded-lg text-slate-400 hover:text-red-500 transition-colors" title="Usuń konto" aria-label="Usuń konto">🗑️</button>
                     </div>
                 </div>
             </div>

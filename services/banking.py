@@ -14,6 +14,7 @@ APP_ID = os.getenv("ENABLE_BANKING_APP_ID", "1c02300f-053a-4c23-88ea-01144af2521
 PEM_PATH = os.getenv("ENABLE_BANKING_PEM_PATH", "/home/ubuntu/homebudget/1c02300f-053a-4c23-88ea-01144af2521d.pem")
 API_BASE = "https://api.enablebanking.com"
 REDIRECT_URL = os.getenv("ENABLE_BANKING_REDIRECT_URL", "https://budzet-domowy.pl/api/banking/callback")
+HTTP_TIMEOUT = 30
 
 # Mapowanie ostatnich 4 cyfr numeru karty -> właściciel (dopisywany do opisu)
 CARD_OWNERS = {
@@ -25,7 +26,8 @@ CARD_OWNERS = {
 def get_auth_headers() -> dict:
     """Generuje JWT token i zwraca headers do API"""
     try:
-        private_key = open(PEM_PATH, "rb").read()
+        with open(PEM_PATH, "rb") as pem_file:
+            private_key = pem_file.read()
     except FileNotFoundError:
         raise HTTPException(status_code=500, detail="Brak pliku klucza Enable Banking")
 
@@ -70,7 +72,10 @@ def _api_get(path: str, params: dict = None, *,
     last_detail = "ING odrzucił zapytanie: limit dostępów wyczerpany (liczony w oknie 24 godzin)."
     for attempt in range(max_retries + 1):
         headers = get_auth_headers()  # świeży JWT na każdą próbę
-        r = requests.get(f"{API_BASE}{path}", headers=headers, params=params or {})
+        try:
+            r = requests.get(f"{API_BASE}{path}", headers=headers, params=params or {}, timeout=HTTP_TIMEOUT)
+        except requests.RequestException as e:
+            raise HTTPException(status_code=504, detail=f"Błąd połączenia z Enable Banking: {e}")
 
         # Zaloguj nagłówki związane z limitem, jeśli bank/Enable Banking je zwraca.
         # ING (ASPSP) NIE ma endpointu "ile zostało" — jedyna wskazówka to nagłówki
@@ -113,7 +118,10 @@ def _api_get(path: str, params: dict = None, *,
 def get_available_banks(country: str = "PL") -> list:
     """Pobiera listę dostępnych banków"""
     headers = get_auth_headers()
-    r = requests.get(f"{API_BASE}/aspsps?country={country}", headers=headers)
+    try:
+        r = requests.get(f"{API_BASE}/aspsps?country={country}", headers=headers, timeout=HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=504, detail=f"Błąd połączenia z Enable Banking: {e}")
     if r.status_code != 200:
         raise HTTPException(status_code=500, detail="Błąd pobierania listy banków")
     return r.json().get("aspsps", [])
@@ -140,7 +148,10 @@ def start_bank_auth(bank_name: str, bank_country: str = "PL") -> str:
         "redirect_url": REDIRECT_URL,
         "psu_type": "personal"
     }
-    r = requests.post(f"{API_BASE}/auth", json=body, headers=headers)
+    try:
+        r = requests.post(f"{API_BASE}/auth", json=body, headers=headers, timeout=HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=504, detail=f"Błąd połączenia z Enable Banking: {e}")
     if r.status_code != 200:
         raise HTTPException(
             status_code=500,
@@ -155,7 +166,10 @@ def create_session(code: str) -> dict:
     Zwraca session_id i listę kont.
     """
     headers = get_auth_headers()
-    r = requests.post(f"{API_BASE}/sessions", json={"code": code}, headers=headers)
+    try:
+        r = requests.post(f"{API_BASE}/sessions", json={"code": code}, headers=headers, timeout=HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=504, detail=f"Błąd połączenia z Enable Banking: {e}")
     if r.status_code != 200:
         raise HTTPException(
             status_code=500,
@@ -212,7 +226,14 @@ def get_transactions(session_id: str, account_uid: str,
         if continuation_key:
             params["continuation_key"] = continuation_key
 
-        r = _api_get(f"/accounts/{account_uid}/transactions", params)
+        try:
+            r = _api_get(f"/accounts/{account_uid}/transactions", params)
+        except HTTPException as e:
+            if page > 1 and e.status_code in (429, 504):
+                print(f"[PAGES] {account_uid[:8]}…: przerwano na stronie {page} ({e.status_code}): {e.detail}")
+                complete = False
+                break
+            raise
 
         if r.status_code != 200:
             if page == 1:
@@ -365,7 +386,10 @@ def get_session_accounts(session_id: str) -> list:
     """Pobiera listę kont z sesji"""
     headers = get_auth_headers()
 
-    r = requests.get(f"{API_BASE}/sessions/{session_id}", headers=headers)
+    try:
+        r = requests.get(f"{API_BASE}/sessions/{session_id}", headers=headers, timeout=HTTP_TIMEOUT)
+    except requests.RequestException as e:
+        raise HTTPException(status_code=504, detail=f"Błąd połączenia z Enable Banking: {e}")
     if r.status_code != 200:
         raise HTTPException(
             status_code=500,

@@ -41,7 +41,9 @@ export default {
                 color: cat.color || '#94a3b8'
             };
             this.showIconPicker = true;
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            const scroller = this.$el?.closest?.('.overflow-y-auto');
+            if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+            else window.scrollTo({ top: 0, behavior: 'smooth' });
         },
         resetForm() {
             this.formCat = { id: null, name: '', icon: 'tag', color: '#94a3b8' };
@@ -61,8 +63,8 @@ export default {
             <div v-if="userRole === 'admin'" class="bg-slate-800/50 p-3 rounded-xl border border-slate-700 mb-4 transition-all" :class="formCat.id ? 'border-blue-500 ring-1 ring-blue-500/50' : ''">
                 <div class="flex gap-2 mb-3">
                     <button @click="showIconPicker = !showIconPicker" class="w-12 h-12 rounded-xl flex items-center justify-center border border-slate-600 transition-all" :style="{ backgroundColor: formCat.color + '20', borderColor: formCat.color }">
-                        <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" class="w-6 h-6" :style="{ color: formCat.color }">
-                            <path :d="iconPaths[formCat.icon]" stroke-linecap="round" stroke-linejoin="round"/>
+                        <svg viewBox="0 0 256 256" fill="currentColor" class="w-6 h-6" :style="{ color: formCat.color }">
+                            <path :d="iconPaths[formCat.icon]"/>
                         </svg>
                     </button>
                     <input v-model="formCat.name" type="text" :placeholder="formCat.id ? 'Edytuj nazwę' : 'Nowa kategoria'" class="input-dark flex-1 p-2 rounded-xl text-sm">
@@ -77,8 +79,8 @@ export default {
                     <div class="text-[10px] text-slate-400 uppercase font-bold mb-2">Wybierz ikonę</div>
                     <div class="grid grid-cols-6 gap-2 max-h-60 overflow-y-auto pr-1">
                         <div v-for="(path, name) in iconPaths" :key="name" @click="formCat.icon = name" class="aspect-square rounded-lg flex items-center justify-center cursor-pointer hover:bg-white/5 transition-colors" :class="formCat.icon === name ? 'bg-white/10 ring-1 ring-white/30' : ''">
-                            <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" class="w-5 h-5 text-slate-300">
-                                <path :d="path" stroke-linecap="round" stroke-linejoin="round"/>
+                            <svg viewBox="0 0 256 256" fill="currentColor" class="w-5 h-5 text-slate-300">
+                                <path :d="path"/>
                             </svg>
                         </div>
                     </div>
@@ -91,8 +93,8 @@ export default {
                      class="pl-2 pr-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-2 border transition-all"
                      :class="[formCat.id === cat.id ? 'ring-2 ring-white' : '', userRole === 'admin' ? 'cursor-pointer active:scale-95 hover:brightness-110' : 'cursor-default']"
                      :style="{ backgroundColor: (cat.color || '#64748b') + '15', borderColor: (cat.color || '#64748b') + '30', color: (cat.color || '#64748b') }">
-                    <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" class="w-4 h-4">
-                        <path :d="iconPaths[cat.icon_name || 'tag'] || iconPaths['tag']" stroke-linecap="round" stroke-linejoin="round"/>
+                    <svg viewBox="0 0 256 256" fill="currentColor" class="w-4 h-4">
+                        <path :d="iconPaths[cat.icon_name || 'tag'] || iconPaths['tag']"/>
                     </svg>
                     {{ cat.name }}
                     <button v-if="userRole === 'admin'" @click.stop="$emit('delete-category', cat.id)" class="hover:text-white ml-1 p-1 rounded-full hover:bg-black/20">×</button>

@@ -1,7 +1,7 @@
 import * as Utils from '../utils.js';
 
 export default {
-    props: ['alerts', 'accounts'],
+    props: ['alerts', 'accounts', 'userRole'],
     emits: ['close', 'add-to-planned', 'dismiss-until-tomorrow'],
     setup() {
         return { ...Utils };
@@ -31,8 +31,8 @@ export default {
         }
     },
     template: `
-    <div class="fixed inset-0 z-[70] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-        <div class="glass-panel w-full max-w-md rounded-2xl p-6 border border-yellow-500/50">
+    <div class="fixed inset-0 z-[75] bg-black/90 backdrop-blur-md flex items-center justify-center p-4" @click.self="$emit('close')">
+        <div class="glass-panel w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl p-6 border border-yellow-500/50">
             
             <!-- Header -->
             <div class="flex items-center gap-3 mb-4">
@@ -105,7 +105,7 @@ export default {
             <!-- Przyciski akcji -->
             <div class="space-y-2">
                 <button 
-                    v-if="hasOverdue || hasUrgent"
+                    v-if="userRole === 'admin' && (hasOverdue || hasUrgent)"
                     @click="addAllToPlanned" 
                     class="w-full bg-green-600 hover:bg-green-500 text-white font-bold py-3 rounded-xl transition-colors">
                     Dodaj pilne do planowanych

@@ -46,6 +46,7 @@ LOG="/var/log/homebudget/auto_import.log"
 MAX_LOOKBACK_DAYS=90
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
+mkdir -p "$(dirname "$LOG")"
 
 if [ ! -f "$ENV_FILE" ]; then
     echo "[$(ts)] BŁĄD: brak pliku $ENV_FILE (dane logowania)" >> "$LOG"
@@ -54,17 +55,23 @@ fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 
-TOKEN=$(curl -s -X POST "${API}/token" \
+LOGIN_OUT=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" -X POST "${API}/token" \
     --data-urlencode "username=${AUTO_IMPORT_USER}" \
-    --data-urlencode "password=${AUTO_IMPORT_PASS}" \
-    | python3 -c 'import sys,json
+    --data-urlencode "password=${AUTO_IMPORT_PASS}" 2>&1) || {
+    echo "[$(ts)] BŁĄD: nie udało się połączyć z API (${API}/token): ${LOGIN_OUT}" >> "$LOG"
+    exit 1
+}
+LOGIN_CODE="${LOGIN_OUT##*$'\n'}"
+LOGIN_BODY="${LOGIN_OUT%$'\n'*}"
+
+TOKEN=$(printf '%s' "${LOGIN_BODY}" | python3 -c 'import sys,json
 try:
     print(json.load(sys.stdin).get("access_token",""))
 except Exception:
     print("")')
 
-if [ -z "$TOKEN" ]; then
-    echo "[$(ts)] BŁĄD: logowanie nieudane (sprawdź AUTO_IMPORT_USER/PASS w ${ENV_FILE})" >> "$LOG"
+if [ "$LOGIN_CODE" != "200" ] || [ -z "$TOKEN" ]; then
+    echo "[$(ts)] BŁĄD: logowanie nieudane (HTTP ${LOGIN_CODE}, sprawdź AUTO_IMPORT_USER/PASS w ${ENV_FILE}): ${LOGIN_BODY}" >> "$LOG"
     exit 1
 fi
 
@@ -73,8 +80,19 @@ TODAY=$(date '+%Y-%m-%d')
 WINDOW_7D=$(date -d '7 days ago' '+%Y-%m-%d')
 LOOKBACK_LIMIT=$(date -d "${MAX_LOOKBACK_DAYS} days ago" '+%Y-%m-%d')
 
-STATUS_JSON=$(curl -s "${API}/api/banking/status" -H "Authorization: Bearer ${TOKEN}")
-LAST_SYNC_RAW=$(echo "${STATUS_JSON}" | python3 -c 'import sys,json
+STATUS_OUT=$(curl -sS --connect-timeout 10 --max-time 30 -w "\n%{http_code}" \
+    "${API}/api/banking/status" -H "Authorization: Bearer ${TOKEN}" 2>&1) || {
+    echo "[$(ts)] BŁĄD: nie udało się pobrać statusu banku: ${STATUS_OUT}" >> "$LOG"
+    exit 1
+}
+STATUS_CODE="${STATUS_OUT##*$'\n'}"
+STATUS_JSON="${STATUS_OUT%$'\n'*}"
+if [ "$STATUS_CODE" != "200" ]; then
+    echo "[$(ts)] BŁĄD: /api/banking/status zwrócił HTTP ${STATUS_CODE}: ${STATUS_JSON}" >> "$LOG"
+    exit 1
+fi
+
+LAST_SYNC_RAW=$(printf '%s' "${STATUS_JSON}" | python3 -c 'import sys,json
 try:
     d = json.load(sys.stdin)
     print(d.get("last_sync") or "")
@@ -114,9 +132,18 @@ DATE_TO="$TODAY"
 
 echo "[$(ts)] START auto-import ${DATE_FROM} -> ${DATE_TO} (${GAP_INFO})" >> "$LOG"
 
-RESP=$(curl -s -X POST \
+IMPORT_OUT=$(curl -sS --connect-timeout 10 --max-time 120 -w "\n%{http_code}" -X POST \
     "${API}/api/banking/import?date_from=${DATE_FROM}&date_to=${DATE_TO}" \
-    -H "Authorization: Bearer ${TOKEN}")
+    -H "Authorization: Bearer ${TOKEN}" 2>&1) || {
+    echo "[$(ts)] BŁĄD: połączenie przy imporcie przerwane: ${IMPORT_OUT}" >> "$LOG"
+    exit 1
+}
+IMPORT_CODE="${IMPORT_OUT##*$'\n'}"
+RESP="${IMPORT_OUT%$'\n'*}"
 
-echo "[$(ts)] Odpowiedź: ${RESP}" >> "$LOG"
+echo "[$(ts)] Odpowiedź (HTTP ${IMPORT_CODE}): ${RESP}" >> "$LOG"
+if [ "$IMPORT_CODE" != "200" ]; then
+    echo "[$(ts)] KONIEC Z BŁĘDEM (HTTP ${IMPORT_CODE})" >> "$LOG"
+    exit 1
+fi
 echo "[$(ts)] KONIEC" >> "$LOG"

@@ -6,8 +6,35 @@ import models, schemas, utils
 from sqlalchemy import func
 from services import categorization
 
+def _verify_transaction_ownership(db: Session, user_id: int, account_id: int, target_account_id: Optional[int], loan_id: Optional[int]):
+    """Weryfikuje, czy konta i pożyczka użyte w transakcji należą do user_id."""
+    acc = db.query(models.Account).filter(
+        models.Account.id == account_id,
+        models.Account.user_id == user_id
+    ).first()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Konto nie istnieje")
+
+    if target_account_id is not None:
+        target_acc = db.query(models.Account).filter(
+            models.Account.id == target_account_id,
+            models.Account.user_id == user_id
+        ).first()
+        if not target_acc:
+            raise HTTPException(status_code=404, detail="Konto docelowe nie istnieje")
+
+    if loan_id is not None:
+        loan = db.query(models.Loan).filter(
+            models.Loan.id == loan_id,
+            models.Loan.user_id == user_id
+        ).first()
+        if not loan:
+            raise HTTPException(status_code=404, detail="Zobowiązanie nie istnieje")
+
+
 def create_transaction(db: Session, tx: schemas.TransactionCreate, user_id: int):
     """Tworzy nową transakcję z atomową aktualizacją sald"""
+    _verify_transaction_ownership(db, user_id, tx.account_id, tx.target_account_id, tx.loan_id)
     try:
         cat_id = None
 
@@ -83,6 +110,9 @@ def create_transaction(db: Session, tx: schemas.TransactionCreate, user_id: int)
         db.commit()
         return new_tx
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"❌ BŁĄD create_transaction: {e}")
@@ -91,11 +121,16 @@ def create_transaction(db: Session, tx: schemas.TransactionCreate, user_id: int)
 
 def update_transaction(db: Session, tx_id: int, tx_data: schemas.TransactionCreate, user_id: int):
     """Aktualizuje transakcję z atomową aktualizacją sald"""
-    old_tx = db.query(models.Transaction).filter(
-        models.Transaction.id == tx_id
+    old_tx = db.query(models.Transaction).join(
+        models.Account, models.Transaction.account_id == models.Account.id
+    ).filter(
+        models.Transaction.id == tx_id,
+        models.Account.user_id == user_id
     ).first()
     if not old_tx:
         raise HTTPException(status_code=404, detail="Transakcja nie istnieje")
+
+    _verify_transaction_ownership(db, user_id, tx_data.account_id, tx_data.target_account_id, tx_data.loan_id)
 
     # Sanityzacja — patrz komentarz w create_transaction powyżej.
     if tx_data.category_name and tx_data.category_name.strip() in ("-", "Transfer"):
@@ -165,6 +200,9 @@ def update_transaction(db: Session, tx_id: int, tx_data: schemas.TransactionCrea
         db.commit()
         return old_tx
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"❌ BŁĄD update_transaction: {e}")
@@ -173,8 +211,11 @@ def update_transaction(db: Session, tx_id: int, tx_data: schemas.TransactionCrea
 
 def delete_transaction(db: Session, tx_id: int, user_id: int):
     """Usuwa transakcję z atomową aktualizacją sald"""
-    tx = db.query(models.Transaction).filter(
-        models.Transaction.id == tx_id
+    tx = db.query(models.Transaction).join(
+        models.Account, models.Transaction.account_id == models.Account.id
+    ).filter(
+        models.Transaction.id == tx_id,
+        models.Account.user_id == user_id
     ).first()
     if not tx:
         raise HTTPException(status_code=404, detail="Transakcja nie istnieje")
@@ -187,6 +228,9 @@ def delete_transaction(db: Session, tx_id: int, user_id: int):
         db.delete(tx)
         db.commit()
 
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         print(f"❌ BŁĄD delete_transaction: {e}")

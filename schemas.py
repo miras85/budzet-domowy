@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List
 from datetime import date
 
@@ -13,7 +13,7 @@ class PasswordChange(BaseModel):
     new_password: str
 
 class TransactionCreate(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0)
     description: str
     date: date
     type: str
@@ -35,33 +35,41 @@ class AccountUpdate(BaseModel):
 
 class LoanCreate(BaseModel):
     name: str
-    total_amount: float
-    remaining_amount: float
-    monthly_payment: float
+    total_amount: float = Field(..., gt=0)
+    remaining_amount: float = Field(..., ge=0)
+    monthly_payment: float = Field(..., gt=0)
     next_payment_date: date
 
 class LoanUpdate(BaseModel):
     name: str
-    total_amount: float
-    remaining_amount: float
-    monthly_payment: float
+    total_amount: float = Field(..., gt=0)
+    remaining_amount: float = Field(..., ge=0)
+    monthly_payment: float = Field(..., gt=0)
     next_payment_date: date
 
 class PaydayOverrideCreate(BaseModel):
-    year: int
-    month: int
-    day: int
+    year: int = Field(..., ge=2000, le=2100)
+    month: int = Field(..., ge=1, le=12)
+    day: int = Field(..., ge=1, le=31)
+
+    @model_validator(mode="after")
+    def validate_calendar_date(self):
+        try:
+            date(self.year, self.month, self.day)
+        except ValueError:
+            raise ValueError(f"Nieprawidłowa data w kalendarzu: {self.year}-{self.month:02d}-{self.day:02d}")
+        return self
 
 class CategoryCreate(BaseModel):
     name: str
-    monthly_limit: float = 0.0
+    monthly_limit: float = Field(0.0, ge=0)
     icon: str = "tag"       # Domyślna ikona
     color: str = "#94a3b8"  # Domyślny kolor
     
 class RecurringCreate(BaseModel):
     name: str
-    amount: float
-    day_of_month: int
+    amount: float = Field(..., gt=0)
+    day_of_month: int = Field(..., ge=1, le=31)
     category_name: str
     account_id: int
 
@@ -70,27 +78,27 @@ class RecurringExecute(BaseModel):
 
 class GoalCreate(BaseModel):
     name: str
-    target_amount: float
+    target_amount: float = Field(..., gt=0)
     deadline: date
     account_id: int
 
 class GoalFund(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0)
     source_account_id: int
     target_savings_id: Optional[int] = None
 
 class GoalTransfer(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0)
     target_goal_id: int
     
 class GoalWithdraw(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0)
     target_account_id: int
     archive_after: bool = False  # NOWE - domyślnie False
     
 class GoalUpdate(BaseModel):
     name: str
-    target_amount: float
+    target_amount: float = Field(..., gt=0)
     deadline: date
     account_id: int
 
@@ -98,7 +106,7 @@ class GoalUpdate(BaseModel):
 class TransactionImport(BaseModel):
     date: date
     description: str
-    amount: float
+    amount: float = Field(..., gt=0)
     type: str
     category_id: Optional[int] = None
     ignore: bool = False

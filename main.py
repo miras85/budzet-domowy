@@ -12,14 +12,33 @@ from routers import banking as banking_router
 # Prosta implementacja rate limiting
 login_attempts = defaultdict(list)
 
+def get_client_ip(request: Request) -> str:
+    """Zwraca prawdziwy adres IP klienta z uwzględnieniem Cloudflare i nginx."""
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        first_ip = xff.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+    return request.client.host if request.client else "unknown"
+
 def check_rate_limit(ip: str, limit: int = 5, window: int = 60) -> bool:
     """Sprawdza czy IP przekroczył limit prób w danym oknie czasowym"""
     now = datetime.now()
     cutoff = now - timedelta(seconds=window)
-    login_attempts[ip] = [t for t in login_attempts[ip] if t > cutoff]
-    if len(login_attempts[ip]) >= limit:
+    # Okresowe czyszczenie wygasłych kluczy, aby słownik nie rósł w pamięci
+    if len(login_attempts) > 1000:
+        stale_ips = [k for k, v in list(login_attempts.items()) if not any(t > cutoff for t in v)]
+        for k in stale_ips:
+            login_attempts.pop(k, None)
+    recent = [t for t in login_attempts.get(ip, []) if t > cutoff]
+    if len(recent) >= limit:
+        login_attempts[ip] = recent
         return False
-    login_attempts[ip].append(now)
+    recent.append(now)
+    login_attempts[ip] = recent
     return True
 
 # Inicjalizacja bazy
@@ -31,8 +50,15 @@ app = FastAPI()
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
     if request.url.path == "/token" and request.method == "POST":
-        client_ip = request.client.host
-        if not check_rate_limit(client_ip, limit=5, window=60):
+        client_ip = get_client_ip(request)
+        # Lokalne wywołania (np. auto_import.sh na 127.0.0.1 bez nagłówków proxy)
+        # nie są blokowane przez zewnętrzne próby logowania
+        is_local_direct = (
+            client_ip in ("127.0.0.1", "::1")
+            and not request.headers.get("cf-connecting-ip")
+            and not request.headers.get("x-forwarded-for")
+        )
+        if not is_local_direct and not check_rate_limit(client_ip, limit=5, window=60):
             print(f"🚫 BLOCKED IP: {client_ip}")
             return JSONResponse(
                 status_code=429,
@@ -72,14 +98,16 @@ print("--- SYSTEM STARTUP: WERSJA MODULARNA ---")
 @app.on_event("startup")
 def create_default_user():
     db = database.SessionLocal()
-    user = db.query(models.User).filter(models.User.username == "admin").first()
-    if not user:
-        print("--- TWORZENIE UŻYTKOWNIKA ADMIN ---")
-        hashed_pwd = auth.get_password_hash("admin")
-        new_user = models.User(username="admin", hashed_password=hashed_pwd)
-        db.add(new_user)
-        db.commit()
-    db.close()
+    try:
+        user = db.query(models.User).filter(models.User.username == "admin").first()
+        if not user:
+            print("--- TWORZENIE UŻYTKOWNIKA ADMIN ---")
+            hashed_pwd = auth.get_password_hash("admin")
+            new_user = models.User(username="admin", hashed_password=hashed_pwd)
+            db.add(new_user)
+            db.commit()
+    finally:
+        db.close()
 
 # Pliki statyczne (Frontend)
 app.mount("/static", StaticFiles(directory="static"), name="static")

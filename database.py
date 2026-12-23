@@ -91,3 +91,13 @@ def get_data_owner_id(
         )
 
     return access.owner_id
+
+
+def require_admin(current_user = Depends(get_current_user)):
+    """Zależność FastAPI blokująca mutacje dla roli innej niż admin."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Brak uprawnień (wymagana rola admin)"
+        )
+    return current_user

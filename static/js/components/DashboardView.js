@@ -144,7 +144,7 @@ export default {
                                     <div class="text-sm font-bold text-white truncate">{{ cat.name }}</div>
                                     <div class="text-xs text-yellow-300">{{ cat.percent }}% ({{ formatMoney(cat.spent) }})</div>
                                 </div>
-                                <div class="text-xs font-bold text-yellow-400 shrink-0">{{ formatMoney(cat.remaining) }} zł</div>
+                                <div class="text-xs font-bold text-yellow-400 shrink-0">{{ formatMoney(cat.remaining) }}</div>
                             </div>
                         </div>
                     </div>
@@ -203,8 +203,8 @@ export default {
             <div v-for="tx in filteredTransactions" :key="tx.id" :id="'tx-' + tx.id" class="glass-panel p-3 rounded-2xl flex items-center gap-3 group transition-all" :class="tx.status === 'planowana' ? 'opacity-70 border-dashed border-slate-600' : ''">
                 <div class="w-10 h-10 rounded-full flex items-center justify-center relative shrink-0" 
                      :style="{ backgroundColor: (tx.category_color || (tx.type === 'income' ? '#22c55e' : '#ef4444')) + '20', color: tx.category_color || (tx.type === 'income' ? '#22c55e' : '#ef4444') }">
-                    <svg v-if="tx.category_icon && iconPaths[tx.category_icon]" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="10" class="w-5 h-5">
-                        <path :d="iconPaths[tx.category_icon]" stroke-linecap="round" stroke-linejoin="round"/>
+                    <svg v-if="tx.category_icon && iconPaths[tx.category_icon]" viewBox="0 0 256 256" fill="currentColor" class="w-5 h-5">
+                        <path :d="iconPaths[tx.category_icon]"/>
                     </svg>
                     <span v-else class="text-lg">{{ getIcon(tx.type) }}</span>
                     <div v-if="tx.status === 'planowana'" class="absolute -top-1 -right-1 w-3 h-3 bg-yellow-500 rounded-full border border-slate-900"></div>
@@ -223,7 +223,7 @@ export default {
                 <div class="flex flex-col items-end gap-1 shrink-0">
                     <div :class="getColorClass(tx.type)" class="font-bold text-sm whitespace-nowrap">{{ tx.type === 'income' ? '+' : (tx.type === 'transfer' ? '' : '-') }}{{ formatMoney(tx.amount) }}</div>
                     <div class="flex items-center gap-3 mt-1">
-                        <button v-if="tx.status === 'planowana'" @click="$emit('realize-tx', tx)" class="w-7 h-7 rounded-full bg-green-600/20 text-green-400 flex items-center justify-center hover:bg-green-600 hover:text-white transition-colors">✓</button>
+                        <button v-if="userRole === 'admin' && tx.status === 'planowana'" @click="$emit('realize-tx', tx)" class="w-7 h-7 rounded-full bg-green-600/20 text-green-400 flex items-center justify-center hover:bg-green-600 hover:text-white transition-colors">✓</button>
                     <button v-if="userRole === 'admin'" @click="$emit('copy-tx', tx)" class="text-slate-500 hover:text-blue-400 p-1" title="Kopiuj">❐</button>
                     <button v-if="userRole === 'admin'" @click="$emit('edit-tx', tx)" class="text-slate-500 hover:text-blue-400 p-1">✎</button>
                     <button v-if="userRole === 'admin'" @click="$emit('delete-tx', tx.id)" class="text-slate-500 hover:text-red-500 p-1">×</button>
@@ -233,6 +233,7 @@ export default {
         </div>
 
         <div v-if="viewMode === 'categories'" class="grid grid-cols-2 gap-3">
+            <div v-if="groupedCategories.length === 0" class="col-span-2 text-center text-slate-500 py-10">Brak kategorii w tym okresie</div>
             <div v-for="cat in groupedCategories" :key="cat.name" @click="$emit('open-category', cat)" class="glass-panel p-4 rounded-2xl active:scale-95 transition-transform cursor-pointer">
                 <div class="flex justify-between items-start mb-1">
                     <div class="font-bold text-slate-200 truncate text-sm">{{ cat.name }}</div>

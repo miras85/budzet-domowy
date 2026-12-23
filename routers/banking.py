@@ -90,6 +90,21 @@ def connect_bank(
     return {"auth_url": auth_url}
 
 
+def _parse_session_valid_until(session_data: dict) -> datetime:
+    """Odczytuje realną datę wygaśnięcia sesji z odpowiedzi Enable Banking (UTC).
+    Jeśli bank nie zwróci pola access.valid_until, bezpieczny fallback to 90 dni."""
+    raw = (session_data.get("access") or {}).get("valid_until") or session_data.get("valid_until")
+    if isinstance(raw, str) and raw:
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+            return dt
+        except ValueError:
+            pass
+    return (datetime.now(timezone.utc) + timedelta(days=90)).replace(tzinfo=None)
+
+
 @router.get("/callback")
 def banking_callback(
     code: str,
@@ -100,6 +115,7 @@ def banking_callback(
     try:
         session_data = banking_service.create_session(code)
         session_id = session_data.get("session_id") or session_data.get("id")
+        valid_until = _parse_session_valid_until(session_data)
 
         user = db.query(models.User).filter(
             models.User.role == "admin"
@@ -115,7 +131,7 @@ def banking_callback(
         if existing:
             existing.session_id = session_id
             existing.status = "active"
-            existing.valid_until = datetime.now(timezone.utc) + timedelta(days=180)
+            existing.valid_until = valid_until
             # UWAGA: celowo NIE zerujemy last_sync. To pole ma znaczyć "data
             # ostatniego udanego importu" i jest używane przez auto_import.sh
             # do auto-nadrabiania luki po ponownym połączeniu (np. po wygaśnięciu
@@ -128,7 +144,7 @@ def banking_callback(
                 bank_name="ING Bank Śląski",
                 bank_country="PL",
                 status="active",
-                valid_until=datetime.now(timezone.utc) + timedelta(days=180)
+                valid_until=valid_until
             )
             db.add(bank_session)
 
@@ -559,6 +575,7 @@ def import_transactions(
         }
 
     except HTTPException as e:
+        db.rollback()
         # Jeśli to zamknięta sesja (CLOSED_SESSION) — oznacz ją jako wygasłą,
         # żeby UI pokazał przycisk ponownego połączenia (patrz /sync wyżej).
         if _is_closed_session_error(e):

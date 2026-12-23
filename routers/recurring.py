@@ -16,8 +16,15 @@ def get_recurring(db: Session = Depends(database.get_db), current_user: models.U
     ).all()
 
 @router.post("")
-def create_recurring(rec: schemas.RecurringCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def create_recurring(rec: schemas.RecurringCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
+    acc = db.query(models.Account).filter(
+        models.Account.id == rec.account_id,
+        models.Account.user_id == owner_id
+    ).first()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Konto nie istnieje")
+
     cat = db.query(models.Category).filter(
         func.lower(models.Category.name) == rec.category_name.lower().strip(),
         models.Category.user_id == owner_id
@@ -45,7 +52,7 @@ def create_recurring(rec: schemas.RecurringCreate, db: Session = Depends(databas
     return {"status": "created"}
 
 @router.put("/{id}")
-def update_recurring(id: int, rec: schemas.RecurringCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_recurring(id: int, rec: schemas.RecurringCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_rec = db.query(models.RecurringTransaction).filter(
         models.RecurringTransaction.id == id,
@@ -53,6 +60,13 @@ def update_recurring(id: int, rec: schemas.RecurringCreate, db: Session = Depend
     ).first()
     if not db_rec:
         raise HTTPException(status_code=404)
+
+    acc = db.query(models.Account).filter(
+        models.Account.id == rec.account_id,
+        models.Account.user_id == owner_id
+    ).first()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Konto nie istnieje")
 
     cat = db.query(models.Category).filter(
         func.lower(models.Category.name) == rec.category_name.lower().strip(),
@@ -77,7 +91,7 @@ def update_recurring(id: int, rec: schemas.RecurringCreate, db: Session = Depend
     return {"status": "updated"}
 
 @router.delete("/{id}")
-def delete_recurring(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_recurring(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db.query(models.RecurringTransaction).filter(
         models.RecurringTransaction.id == id,
@@ -102,7 +116,7 @@ def check_due_payments(db: Session = Depends(database.get_db), current_user: mod
     due = []
 
     for r in all_recs:
-        payday = 25
+        payday = start_date.day
 
         if r.day_of_month < payday:
             base_month = start_date.month + 1
@@ -127,8 +141,6 @@ def check_due_payments(db: Session = Depends(database.get_db), current_user: mod
 
         if days_until > 7:
             continue
-        if days_until < 0:
-            continue
 
         if r.last_run_date and r.last_run_date >= start_date:
             continue
@@ -146,7 +158,7 @@ def check_due_payments(db: Session = Depends(database.get_db), current_user: mod
     return due
 
 @router.post("/{id}/process")
-def process_recurring(id: int, data: schemas.RecurringExecute, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def process_recurring(id: int, data: schemas.RecurringExecute, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     rec = db.query(models.RecurringTransaction).filter(
         models.RecurringTransaction.id == id,
@@ -170,7 +182,7 @@ def process_recurring(id: int, data: schemas.RecurringExecute, db: Session = Dep
     return {"status": "processed"}
 
 @router.post("/{id}/skip")
-def skip_recurring(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def skip_recurring(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     rec = db.query(models.RecurringTransaction).filter(
         models.RecurringTransaction.id == id,

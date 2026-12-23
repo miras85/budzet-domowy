@@ -11,12 +11,12 @@ router = APIRouter(prefix="/api", tags=["Finance"])
 
 # --- IMPORT CSV ---
 @router.post("/import/preview")
-async def preview_import(file: UploadFile = File(...), db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+async def preview_import(file: UploadFile = File(...), db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     return await bank_import.parse_bank_csv(db, file, owner_id)
 
 @router.post("/import/confirm")
-def confirm_import(data: schemas.ImportConfirm, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def confirm_import(data: schemas.ImportConfirm, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     # Weryfikacja własności konta — nie pozwól importować na cudze konto
     account = db.query(models.Account).filter(
@@ -50,19 +50,19 @@ def get_trend(db: Session = Depends(database.get_db), current_user: models.User 
 
 # --- TRANSAKCJE ---
 @router.post("/transactions")
-def add_transaction(tx: schemas.TransactionCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def add_transaction(tx: schemas.TransactionCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     transaction.create_transaction(db, tx, owner_id)
     return {"status": "added"}
 
 @router.put("/transactions/{tx_id}")
-def update_transaction(tx_id: int, tx_data: schemas.TransactionCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_transaction(tx_id: int, tx_data: schemas.TransactionCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     transaction.update_transaction(db, tx_id, tx_data, owner_id)
     return {"status": "updated"}
 
 @router.delete("/transactions/{tx_id}")
-def delete_transaction(tx_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_transaction(tx_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     transaction.delete_transaction(db, tx_id, owner_id)
     return {"status": "deleted"}
@@ -91,12 +91,9 @@ def search_transactions(
 @router.put("/transactions/{tx_id}/category")
 def assign_transaction_category(
     tx_id: int, payload: schemas.CategoryAssign,
-    db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)
+    db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)
 ):
-    """Szybkie przypisanie kategorii transakcji bez kategorii (widok 'Bez kategorii').
-    Tylko admin — identyczne ograniczenie jak przy zwykłej edycji transakcji."""
-    if current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Tylko admin może przypisywać kategorie")
+    """Szybkie przypisanie kategorii transakcji bez kategorii (widok 'Bez kategorii')."""
     owner_id = database.get_data_owner_id(current_user, db)
     return transaction.assign_category(db, tx_id, payload.category_id, payload.apply_to_similar, owner_id)
 
@@ -143,7 +140,7 @@ def get_goals(db: Session = Depends(database.get_db), current_user: models.User 
     return result
 
 @router.post("/goals")
-def create_goal(goal: schemas.GoalCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def create_goal(goal: schemas.GoalCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     acc = db.query(models.Account).filter(
         models.Account.id == goal.account_id,
@@ -156,31 +153,19 @@ def create_goal(goal: schemas.GoalCreate, db: Session = Depends(database.get_db)
     return {"status": "ok"}
 
 @router.post("/goals/{goal_id}/fund")
-def fund_goal(goal_id: int, fund: schemas.GoalFund, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def fund_goal(goal_id: int, fund: schemas.GoalFund, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
-    goal = db.query(models.Goal).filter(
-        models.Goal.id == goal_id,
-        models.Goal.user_id == owner_id
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Cel nie istnieje")
-    goal_service.fund_goal(db, goal_id, fund)
+    goal_service.fund_goal(db, goal_id, fund, owner_id)
     return {"status": "funded"}
 
 @router.post("/goals/{goal_id}/withdraw")
-def withdraw_goal_funds(goal_id: int, withdraw: schemas.GoalWithdraw, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def withdraw_goal_funds(goal_id: int, withdraw: schemas.GoalWithdraw, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
-    goal = db.query(models.Goal).filter(
-        models.Goal.id == goal_id,
-        models.Goal.user_id == owner_id
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Cel nie istnieje")
-    goal_service.withdraw_goal(db, goal_id, withdraw)
+    goal_service.withdraw_goal(db, goal_id, withdraw, owner_id)
     return {"status": "withdrawn"}
 
 @router.put("/goals/{goal_id}")
-def update_goal(goal_id: int, goal_data: schemas.GoalUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_goal(goal_id: int, goal_data: schemas.GoalUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_goal = db.query(models.Goal).filter(
         models.Goal.id == goal_id,
@@ -188,6 +173,12 @@ def update_goal(goal_id: int, goal_data: schemas.GoalUpdate, db: Session = Depen
     ).first()
     if not db_goal:
         raise HTTPException(status_code=404, detail="Cel nie istnieje")
+    acc = db.query(models.Account).filter(
+        models.Account.id == goal_data.account_id,
+        models.Account.user_id == owner_id
+    ).first()
+    if not acc or not acc.is_savings:
+        raise HTTPException(status_code=400, detail="Cel musi być przypisany do konta oszczędnościowego")
     db_goal.name = goal_data.name
     db_goal.target_amount = goal_data.target_amount
     db_goal.deadline = goal_data.deadline
@@ -196,19 +187,13 @@ def update_goal(goal_id: int, goal_data: schemas.GoalUpdate, db: Session = Depen
     return {"status": "updated"}
 
 @router.post("/goals/{goal_id}/transfer")
-def transfer_goal_funds(goal_id: int, transfer: schemas.GoalTransfer, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def transfer_goal_funds(goal_id: int, transfer: schemas.GoalTransfer, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
-    goal = db.query(models.Goal).filter(
-        models.Goal.id == goal_id,
-        models.Goal.user_id == owner_id
-    ).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail="Cel nie istnieje")
-    goal_service.transfer_goal(db, goal_id, transfer)
+    goal_service.transfer_goal(db, goal_id, transfer, owner_id)
     return {"status": "transferred"}
 
 @router.delete("/goals/{goal_id}")
-def delete_goal(goal_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_goal(goal_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     try:
         goal = db.query(models.Goal).filter(
@@ -223,12 +208,15 @@ def delete_goal(goal_id: int, db: Session = Depends(database.get_db), current_us
         db.delete(goal)
         db.commit()
         return {"status": "deleted"}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Błąd serwera: {str(e)}")
 
 @router.post("/goals/{goal_id}/archive")
-def archive_goal(goal_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def archive_goal(goal_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     try:
         goal = db.query(models.Goal).filter(
@@ -240,6 +228,9 @@ def archive_goal(goal_id: int, db: Session = Depends(database.get_db), current_u
         goal.is_archived = True
         db.commit()
         return {"status": "archived"}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
@@ -300,14 +291,14 @@ def get_loans(db: Session = Depends(database.get_db), current_user: models.User 
         "period_start": str(start_date), "period_end": str(end_date)}
 
 @router.post("/loans")
-def create_loan(loan: schemas.LoanCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def create_loan(loan: schemas.LoanCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_loan = models.Loan(**loan.dict(), user_id=owner_id)
     db.add(db_loan); db.commit()
     return {"status": "ok"}
 
 @router.put("/loans/{loan_id}")
-def update_loan(loan_id: int, loan: schemas.LoanUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_loan(loan_id: int, loan: schemas.LoanUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_loan = db.query(models.Loan).filter(
         models.Loan.id == loan_id,
@@ -328,7 +319,7 @@ def get_categories(db: Session = Depends(database.get_db), current_user: models.
     ).order_by(models.Category.name).all()
 
 @router.post("/categories")
-def create_category(cat: schemas.CategoryCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def create_category(cat: schemas.CategoryCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     if db.query(models.Category).filter(
         models.Category.name == cat.name,
@@ -344,7 +335,7 @@ def create_category(cat: schemas.CategoryCreate, db: Session = Depends(database.
     return {"status": "ok"}
 
 @router.put("/categories/{cat_id}")
-def update_category(cat_id: int, cat: schemas.CategoryCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_category(cat_id: int, cat: schemas.CategoryCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_cat = db.query(models.Category).filter(
         models.Category.id == cat_id,
@@ -358,7 +349,7 @@ def update_category(cat_id: int, cat: schemas.CategoryCreate, db: Session = Depe
     return {"status": "updated"}
 
 @router.delete("/categories/{cat_id}")
-def delete_category(cat_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_category(cat_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_cat = db.query(models.Category).filter(
         models.Category.id == cat_id,
@@ -366,10 +357,16 @@ def delete_category(cat_id: int, db: Session = Depends(database.get_db), current
     ).first()
     if not db_cat:
         raise HTTPException(status_code=404, detail="Kategoria nie istnieje")
-    # Odpinamy kategorię od transakcji, aby nie zostawić martwych referencji
+    # Odpinamy kategorię od transakcji, płatności cyklicznych i wyuczonych wzorców
     db.query(models.Transaction).filter(
         models.Transaction.category_id == cat_id
     ).update({models.Transaction.category_id: None}, synchronize_session=False)
+    db.query(models.RecurringTransaction).filter(
+        models.RecurringTransaction.category_id == cat_id
+    ).update({models.RecurringTransaction.category_id: None}, synchronize_session=False)
+    db.query(models.LearnedPattern).filter(
+        models.LearnedPattern.category_id == cat_id
+    ).delete(synchronize_session=False)
     db.delete(db_cat)
     db.commit()
     return {"status": "deleted"}
@@ -387,7 +384,8 @@ def get_accounts(db: Session = Depends(database.get_db), current_user: models.Us
         if acc.is_savings:
             res_val = db.query(func.sum(models.Goal.current_amount)).filter(
                 models.Goal.account_id == acc.id,
-                models.Goal.user_id == owner_id
+                models.Goal.user_id == owner_id,
+                models.Goal.is_archived == False
             ).scalar()
             reserved = float(res_val) if res_val else 0.0
         result.append({"id": acc.id, "name": acc.name, "type": acc.type,
@@ -398,7 +396,7 @@ def get_accounts(db: Session = Depends(database.get_db), current_user: models.Us
     return result
 
 @router.post("/accounts")
-def create_account(acc: schemas.AccountUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def create_account(acc: schemas.AccountUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_acc = models.Account(
         name=acc.name, type=acc.type,
@@ -409,7 +407,7 @@ def create_account(acc: schemas.AccountUpdate, db: Session = Depends(database.ge
     return {"status": "ok"}
 
 @router.put("/accounts/{account_id}")
-def update_account(account_id: int, acc: schemas.AccountUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def update_account(account_id: int, acc: schemas.AccountUpdate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db_acc = db.query(models.Account).filter(
         models.Account.id == account_id,
@@ -422,7 +420,7 @@ def update_account(account_id: int, acc: schemas.AccountUpdate, db: Session = De
     return {"status": "updated"}
 
 @router.delete("/accounts/{account_id}")
-def delete_account(account_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_account(account_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     # 1. Najpierw potwierdzamy własność konta - zanim cokolwiek skasujemy
     db_acc = db.query(models.Account).filter(
@@ -444,16 +442,20 @@ def delete_account(account_id: int, db: Session = Depends(database.get_db), curr
             db.query(models.Goal).filter(
                 models.Goal.id.in_(goal_ids)
             ).delete(synchronize_session=False)
-        # 3. Transakcje, których to konto jest źródłem - usuwamy
+        # 3. Płatności cykliczne przypisane do tego konta
+        db.query(models.RecurringTransaction).filter(
+            models.RecurringTransaction.account_id == account_id
+        ).delete(synchronize_session=False)
+        # 4. Transakcje, których to konto jest źródłem - usuwamy
         db.query(models.Transaction).filter(
             models.Transaction.account_id == account_id
         ).delete(synchronize_session=False)
-        # 4. Transakcje, gdzie konto było celem transferu - odpinamy target,
+        # 5. Transakcje, gdzie konto było celem transferu - odpinamy target,
         #    żeby nie skasować strony źródłowej z innego konta
         db.query(models.Transaction).filter(
             models.Transaction.target_account_id == account_id
         ).update({models.Transaction.target_account_id: None}, synchronize_session=False)
-        # 5. Samo konto
+        # 6. Samo konto
         db.delete(db_acc)
         db.commit()
         return {"status": "deleted"}
@@ -473,7 +475,7 @@ def get_payday_overrides(db: Session = Depends(database.get_db), current_user: m
     ).all()
 
 @router.post("/settings/payday-overrides")
-def add_payday_override(ov: schemas.PaydayOverrideCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def add_payday_override(ov: schemas.PaydayOverrideCreate, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     existing = db.query(models.PaydayOverride).filter(
         models.PaydayOverride.year == ov.year,
@@ -486,7 +488,7 @@ def add_payday_override(ov: schemas.PaydayOverrideCreate, db: Session = Depends(
     return {"status": "ok"}
 
 @router.delete("/settings/payday-overrides/{id}")
-def delete_payday_override(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+def delete_payday_override(id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
     owner_id = database.get_data_owner_id(current_user, db)
     db.query(models.PaydayOverride).filter(
         models.PaydayOverride.id == id,

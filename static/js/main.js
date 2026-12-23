@@ -1,20 +1,20 @@
 import { createApp } from 'https://unpkg.com/vue@3/dist/vue.esm-browser.js';
 import * as Utils from './utils.js';
-import * as API from './api.js?v=61';
+import * as API from './api.js?v=62';
 import * as Charts from './charts.js';
 
 // Import Komponentów
 import LoginView from './components/LoginView.js';
-import DashboardView from './components/DashboardView.js?v=60';
-import AccountsView from './components/AccountsView.js?v=4';
-import GoalsView from './components/GoalsView.js?v=9';
+import DashboardView from './components/DashboardView.js?v=62';
+import AccountsView from './components/AccountsView.js?v=5';
+import GoalsView from './components/GoalsView.js?v=10';
 import PaymentsView from './components/PaymentsView.js?v=6';
-import SettingsView from './components/SettingsView.js?v=58';
-import AddTransactionView from './components/AddTransactionView.js?V=6';
+import SettingsView from './components/SettingsView.js?v=60';
+import AddTransactionView from './components/AddTransactionView.js?v=7';
 import SearchView from './components/SearchView.js?v=2';
-import ImportModal from './components/ImportModal.js';
-import TheNavigation from './components/TheNavigation.js?v=3';
-import LoanAlertsModal from './components/LoanAlertsModal.js?v=1';  // NOWY
+import ImportModal from './components/ImportModal.js?v=2';
+import TheNavigation from './components/TheNavigation.js?v=4';
+import LoanAlertsModal from './components/LoanAlertsModal.js?v=3';  // NOWY
 
 const app = createApp({
     components: {
@@ -36,7 +36,7 @@ const app = createApp({
             
             // Modale
             showAddLoan: false, showPaidLoans: false, showAddGoal: false, showAddRecurring: false, showSearch: false,
-            editingTxId: null, editingLoan: null, fundingGoal: null, transferingGoal: null, selectedCategory: null, withdrawingGoal: null, categoryTrend: null, categoryModalTab: 'overview',
+            editingTxId: null, editingLoan: null, editingAccount: null, fundingGoal: null, transferingGoal: null, selectedCategory: null, withdrawingGoal: null, categoryTrend: null, categoryModalTab: 'overview',
             
             // Formularze
             withdrawData: { target_account_id: null, amount: '', archive_after: false },
@@ -71,7 +71,10 @@ const app = createApp({
             
             goals: [], overrides: [], recurringList: [], duePayments: [],
             security: { oldPassword: '', newPassword: '', newUsername: '', newUserPass: '', inviteLink: '', inviteExpires: '' },
-            userRole: 'admin',
+            userRole: 'viewer',
+            isSubmitting: false,
+            detectCategoryTimer: null,
+            detectCategorySeq: 0,
 
             // Scroll — powrót do edytowanej transakcji zamiast skoku na górę (patrz scrollToTx)
             pendingScrollTxId: null,
@@ -184,7 +187,16 @@ const app = createApp({
                 const catName = (!tx.category || tx.category === '-') ? 'Bez kategorii' : tx.category;
                 if (!groups[catName]) {
                     const catObj = this.categories.find(c => c.name === catName);
-                    groups[catName] = { name: catName, total: 0, count: 0, transactions: [], limit: catObj ? parseFloat(catObj.monthly_limit) : 0, id: catObj ? catObj.id : null };
+                    groups[catName] = {
+                        name: catName,
+                        total: 0,
+                        count: 0,
+                        transactions: [],
+                        limit: catObj ? parseFloat(catObj.monthly_limit) : 0,
+                        id: catObj ? catObj.id : null,
+                        icon_name: catObj ? (catObj.icon_name || 'tag') : 'tag',
+                        color: catObj ? (catObj.color || '#94a3b8') : '#94a3b8'
+                    };
                 }
                 const val = tx.type === 'expense' ? -tx.amount : tx.amount;
                 groups[catName].total += val;
@@ -379,7 +391,22 @@ const app = createApp({
             this.notify('info', 'Wylogowano');
         },
         
-        refreshAllData() { this.fetchData(); this.fetchAccounts(); this.fetchLoans(); this.fetchGoals(); this.fetchCategories(); this.fetchOverrides(); this.fetchRecurring(); this.checkDuePayments(); if (this.userRole === 'admin') { this.loadBankingStatus(); } },
+        async refreshAllData() {
+            const tasks = [
+                this.fetchData(),
+                this.fetchAccounts(),
+                this.fetchLoans(),
+                this.fetchGoals(),
+                this.fetchCategories(),
+                this.fetchOverrides(),
+                this.fetchRecurring(),
+                this.checkDuePayments()
+            ];
+            if (this.userRole === 'admin') {
+                tasks.push(this.loadBankingStatus());
+            }
+            await Promise.allSettled(tasks);
+        },
         async fetchData() { if (!this.isLoggedIn) return; try { this.dashboard = await API.finance.getDashboard(this.periodOffset); if (this.accounts.length > 0 && !this.newTx.account_id) this.newTx.account_id = this.accounts[0].id; if (this.viewMode === 'chart') this.renderChart(); } catch (e) { console.error(e); } },
         async fetchAccounts() { if(this.isLoggedIn) this.accounts = await API.accounts.getAll(); },
         async fetchLoans() {
@@ -430,11 +457,13 @@ const app = createApp({
         async checkDuePayments() { if(this.isLoggedIn) this.duePayments = await API.recurring.checkDue(); },
 
         async submitTransaction() {
+            if (this.isSubmitting) return;
             if(!this.newTx.account_id) return this.notify('error', "Wybierz konto!");
             if(this.newTx.type === 'transfer' && !this.newTx.target_account_id) return this.notify('error', "Wybierz konto docelowe!");
             if(!this.newTx.description) return this.notify('error', "Opis jest wymagany!");
             const payload = { ...this.newTx, status: this.isPlanned ? 'planowana' : 'zrealizowana' };
             const wasEditingId = this.editingTxId;
+            this.isSubmitting = true;
             try {
                 if (wasEditingId) await API.transactions.update(wasEditingId, payload);
                 else await API.transactions.create(payload);
@@ -444,51 +473,171 @@ const app = createApp({
                 this.fetchAccounts();
                 this.notify('success', wasEditingId ? 'Zaktualizowano' : 'Dodano');
                 if (wasEditingId) this.scrollToTx(wasEditingId);
-            } catch(e) { this.notify('error', 'Błąd zapisu'); }
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd zapisu');
+            } finally {
+                this.isSubmitting = false;
+            }
         },
         async realizeTx(tx) {
+            if (this.isSubmitting) return;
             const catName = (tx.category && tx.category !== '-' && tx.category !== 'Transfer') ? tx.category : '';
             const payload = { description: tx.desc, amount: tx.amount, type: tx.type, account_id: tx.account_id, target_account_id: tx.target_account_id, category_name: catName, loan_id: tx.loan_id, date: tx.date.split('T')[0], status: 'zrealizowana' };
-            await API.transactions.update(tx.id, payload);
-            await this.fetchData();
-            this.fetchAccounts();
-            this.notify('success', 'Zrealizowano');
-            this.scrollToTx(tx.id);
+            this.isSubmitting = true;
+            try {
+                await API.transactions.update(tx.id, payload);
+                await this.fetchData();
+                this.fetchAccounts();
+                this.notify('success', 'Zrealizowano');
+                this.scrollToTx(tx.id);
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd realizacji transakcji');
+            } finally {
+                this.isSubmitting = false;
+            }
         },
-        async deleteTx(id) { if(!confirm("Usunąć?")) return; await API.transactions.delete(id); this.fetchData(); this.fetchAccounts(); this.notify('info', 'Usunięto'); },
+        async deleteTx(id) {
+            if(!confirm("Usunąć?")) return;
+            try {
+                await API.transactions.delete(id);
+                this.fetchData();
+                this.fetchAccounts();
+                this.notify('info', 'Usunięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania');
+            }
+        },
         
-        async createTestAccount() { const name = prompt("Nazwa:"); if(name) { await API.accounts.create({ name: name, type: "bank", balance: 0, is_savings: false }); this.fetchAccounts(); this.notify('success', 'Utworzono'); } },
-        async deleteAccount(id) { if(!confirm("Usunąć?")) return; await API.accounts.delete(id); this.fetchAccounts(); this.fetchData(); this.notify('info', 'Usunięto'); },
-        async editAccount(acc) { const newName = prompt("Nazwa:", acc.name); if(!newName) return; const newBalance = prompt("Saldo:", acc.balance); const isSavings = confirm("Oszczędnościowe?"); await API.accounts.update(acc.id, { name: newName, type: acc.type, balance: parseFloat(newBalance), is_savings: isSavings }); this.fetchAccounts(); this.notify('success', 'Zaktualizowano'); },
+        createTestAccount() {
+            this.editingAccount = { id: null, name: '', type: 'bank', balance: 0, is_savings: false };
+        },
+        async deleteAccount(id) {
+            if(!confirm("Usunąć?")) return;
+            try {
+                await API.accounts.delete(id);
+                this.fetchAccounts();
+                this.fetchData();
+                this.notify('info', 'Usunięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania konta');
+            }
+        },
+        editAccount(acc) {
+            this.editingAccount = {
+                id: acc.id,
+                name: acc.name,
+                type: acc.type || 'bank',
+                balance: acc.balance,
+                is_savings: !!acc.is_savings
+            };
+        },
+        async submitAccount() {
+            if (this.isSubmitting || !this.editingAccount) return;
+            const name = (this.editingAccount.name || '').trim();
+            if (!name) return this.notify('error', 'Podaj nazwę konta');
+            const parsedBalance = parseFloat(this.editingAccount.balance);
+            if (Number.isNaN(parsedBalance)) return this.notify('error', 'Nieprawidłowe saldo');
+            const payload = {
+                name,
+                type: this.editingAccount.type || 'bank',
+                balance: parsedBalance,
+                is_savings: !!this.editingAccount.is_savings
+            };
+            this.isSubmitting = true;
+            try {
+                if (this.editingAccount.id) {
+                    await API.accounts.update(this.editingAccount.id, payload);
+                    this.notify('success', 'Zaktualizowano konto');
+                } else {
+                    await API.accounts.create(payload);
+                    this.notify('success', 'Utworzono konto');
+                }
+                this.editingAccount = null;
+                this.fetchAccounts();
+                this.fetchData();
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd zapisu konta');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
 
-        async submitLoan() { await API.loans.create(this.newLoan); this.showAddLoan = false; this.fetchLoans(); this.notify('success', 'Dodano'); },
-        async updateLoan() { await API.loans.update(this.editingLoan.id, this.editingLoan); this.editingLoan = null; this.fetchLoans(); this.notify('success', 'Zaktualizowano'); },
+        async submitLoan() {
+            if (this.isSubmitting) return;
+            this.isSubmitting = true;
+            try {
+                await API.loans.create(this.newLoan);
+                this.showAddLoan = false;
+                this.fetchLoans();
+                this.notify('success', 'Dodano');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd dodawania zobowiązania');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
+        async updateLoan() {
+            if (this.isSubmitting) return;
+            this.isSubmitting = true;
+            try {
+                await API.loans.update(this.editingLoan.id, this.editingLoan);
+                this.editingLoan = null;
+                this.fetchLoans();
+                this.notify('success', 'Zaktualizowano');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd aktualizacji zobowiązania');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
         
-        async submitGoal() { if (!this.newGoal.account_id) return this.notify('error', "Wybierz konto!"); await API.goals.create(this.newGoal); this.showAddGoal = false; this.fetchGoals(); this.newGoal = { name: '', target_amount: '', deadline: new Date().toISOString().split('T')[0], account_id: null }; this.notify('success', 'Utworzono'); },
+        async submitGoal() {
+            if (this.isSubmitting) return;
+            if (!this.newGoal.account_id) return this.notify('error', "Wybierz konto!");
+            this.isSubmitting = true;
+            try {
+                await API.goals.create(this.newGoal);
+                this.showAddGoal = false;
+                this.fetchGoals();
+                this.newGoal = { name: '', target_amount: '', deadline: new Date().toISOString().split('T')[0], account_id: null };
+                this.notify('success', 'Utworzono');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd tworzenia celu');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
         async deleteGoal(id) {
             if(!confirm("Czy na pewno chcesz usunąć ten cel? Środki zostaną odblokowane i będą widoczne jako dostępne na koncie.")) return;
             
             try {
-                const response = await API.goals.delete(id);
-                
-                if (response.ok) {
-                    this.notify('success', 'Cel usunięty, środki zostały odblokowane');
-                    
-                    // KLUCZOWE: Odświeżamy oba zestawy danych
-                    await this.fetchGoals();    // Usuwa cel z widoku celów
-                    await this.fetchAccounts(); // Aktualizuje "Dostępne środki" w widoku kont
-                    await this.fetchData();     // Aktualizuje Dashboard
-                } else {
-                    const errorData = await response.json();
-                    this.notify('error', 'Błąd: ' + (errorData.detail || 'Nie udało się usunąć celu'));
-                }
+                await API.goals.delete(id);
+                this.notify('success', 'Cel usunięty, środki zostały odblokowane');
+                await this.fetchGoals();
+                await this.fetchAccounts();
+                await this.fetchData();
             } catch (e) {
-                this.notify('error', 'Błąd połączenia. Sprawdź czy serwer działa.');
+                this.notify('error', e.message || 'Nie udało się usunąć celu');
                 console.error("Błąd usuwania celu:", e);
             }
         },
-        async submitFundGoal() { await API.goals.fund(this.fundingGoal.id, this.fundData); this.fundingGoal = null; this.fetchGoals(); this.fetchAccounts(); this.notify('success', 'Zasilono'); },
+        async submitFundGoal() {
+            if (this.isSubmitting) return;
+            this.isSubmitting = true;
+            try {
+                await API.goals.fund(this.fundingGoal.id, this.fundData);
+                this.fundingGoal = null;
+                this.fetchGoals();
+                this.fetchAccounts();
+                this.notify('success', 'Zasilono');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd zasilania celu');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
         async submitWithdrawGoal() {
+            if (this.isSubmitting) return;
             if (!this.withdrawData.amount || !this.withdrawData.target_account_id) {
                 return this.notify('error', "Wypełnij wszystkie pola");
             }
@@ -496,20 +645,38 @@ const app = createApp({
                 return this.notify('error', "Kwota przekracza środki na celu!");
             }
             
-            await API.goals.withdraw(this.withdrawingGoal.id, this.withdrawData);
-            
-            this.withdrawingGoal = null;
-            this.withdrawData = { target_account_id: null, amount: '', archive_after: false };
-            
-            await this.fetchGoals();
-            await this.fetchAccounts();
-            
-            this.notify('success', this.withdrawData.archive_after ?
-                'Wypłacono i zarchiwizowano cel' :
-                'Wypłacono środki z celu'
-            );
+            const archivedAfter = !!this.withdrawData.archive_after;
+            this.isSubmitting = true;
+            try {
+                await API.goals.withdraw(this.withdrawingGoal.id, this.withdrawData);
+                this.withdrawingGoal = null;
+                this.withdrawData = { target_account_id: null, amount: '', archive_after: false };
+                await this.fetchGoals();
+                await this.fetchAccounts();
+                this.notify('success', archivedAfter ?
+                    'Wypłacono i zarchiwizowano cel' :
+                    'Wypłacono środki z celu'
+                );
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd wypłaty z celu');
+            } finally {
+                this.isSubmitting = false;
+            }
         },
-        async submitTransferGoal() { await API.goals.transfer(this.transferingGoal.id, this.transferData); this.transferingGoal = null; this.fetchGoals(); this.notify('success', 'Przeniesiono'); },
+        async submitTransferGoal() {
+            if (this.isSubmitting) return;
+            this.isSubmitting = true;
+            try {
+                await API.goals.transfer(this.transferingGoal.id, this.transferData);
+                this.transferingGoal = null;
+                this.fetchGoals();
+                this.notify('success', 'Przeniesiono');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd przenoszenia środków');
+            } finally {
+                this.isSubmitting = false;
+            }
+        },
         
         // Archiwizacja celu:
         async archiveGoal(id) {
@@ -593,68 +760,148 @@ const app = createApp({
         
         
         async submitRecurring() {
-            if (this.editingRecurring && this.editingRecurring.id) {
-                // UPDATE
-                await API.recurring.update(this.editingRecurring.id, this.newRecurring);
-                this.notify('success', 'Zaktualizowano');
-            } else {
-                // CREATE
-                await API.recurring.create(this.newRecurring);
-                this.notify('success', 'Dodano');
+            if (this.isSubmitting) return;
+            this.isSubmitting = true;
+            try {
+                if (this.editingRecurring && this.editingRecurring.id) {
+                    await API.recurring.update(this.editingRecurring.id, this.newRecurring);
+                    this.notify('success', 'Zaktualizowano');
+                } else {
+                    await API.recurring.create(this.newRecurring);
+                    this.notify('success', 'Dodano');
+                }
+                this.editingRecurring = null;
+                this.showAddRecurring = false;
+                this.fetchRecurring();
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd zapisu płatności cyklicznej');
+            } finally {
+                this.isSubmitting = false;
             }
-            
-            this.editingRecurring = null;
-            this.showAddRecurring = false;
-            this.fetchRecurring();
         },
-        async deleteRecurring(id) { if(!confirm("Usunąć?")) return; await API.recurring.delete(id); this.fetchRecurring(); this.notify('info', 'Usunięto'); },
+        async deleteRecurring(id) {
+            if(!confirm("Usunąć?")) return;
+            try {
+                await API.recurring.delete(id);
+                this.fetchRecurring();
+                this.notify('info', 'Usunięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania');
+            }
+        },
         async processRecurring(pay) {
-            // Użyj daty z payment_date (obliczonej przez backend):
             const paymentDate = pay.payment_date || new Date().toISOString().split('T')[0];
-            await API.recurring.process(pay.id, paymentDate); this.duePayments = this.duePayments.filter(p => p.id !== pay.id); this.fetchData(); this.fetchAccounts(); this.notify('success', 'Zaksięgowano'); },
-        async skipRecurring(pay) { if(!confirm("Pominąć?")) return; await API.recurring.skip(pay.id); this.duePayments = this.duePayments.filter(p => p.id !== pay.id); this.notify('info', 'Pominięto'); },
+            try {
+                await API.recurring.process(pay.id, paymentDate);
+                this.duePayments = this.duePayments.filter(p => p.id !== pay.id);
+                this.fetchData();
+                this.fetchAccounts();
+                this.notify('success', 'Zaksięgowano');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd księgowania');
+            }
+        },
+        async skipRecurring(pay) {
+            if(!confirm("Pominąć?")) return;
+            try {
+                await API.recurring.skip(pay.id);
+                this.duePayments = this.duePayments.filter(p => p.id !== pay.id);
+                this.notify('info', 'Pominięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd pomijania');
+            }
+        },
 
         async addCategory(catData) {
             if(!catData.name) return;
-            await API.categories.create(catData);
-            this.fetchCategories();
-            this.notify('success', 'Dodano kategorię');
+            try {
+                await API.categories.create(catData);
+                this.fetchCategories();
+                this.notify('success', 'Dodano kategorię');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd dodawania kategorii');
+            }
         },
-        async deleteCategory(id) { if(!confirm("Usunąć?")) return; await API.categories.delete(id); this.fetchCategories(); this.notify('info', 'Usunięto'); },
+        async deleteCategory(id) {
+            if(!confirm("Usunąć?")) return;
+            try {
+                await API.categories.delete(id);
+                this.fetchCategories();
+                this.notify('info', 'Usunięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania kategorii');
+            }
+        },
         async updateCategoryLimit(cat) {
             if (!cat.id) return;
-            await API.categories.update(cat.id, {
-                name: cat.name,
-                monthly_limit: parseFloat(cat.limit || 0),
-                icon: cat.icon_name || 'tag',  // DODANE
-                color: cat.color || '#94a3b8'  // DODANE
-            });
-            this.fetchCategories();
-            this.notify('success', "Zapisano");
+            const fullCat = this.categories.find(c => c.id === cat.id);
+            try {
+                await API.categories.update(cat.id, {
+                    name: cat.name,
+                    monthly_limit: parseFloat(cat.limit || 0),
+                    icon: cat.icon_name || fullCat?.icon_name || 'tag',
+                    color: cat.color || fullCat?.color || '#94a3b8'
+                });
+                this.fetchCategories();
+                this.notify('success', "Zapisano");
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd zapisu limitu');
+            }
         },
         async updateCategory(cat) {
             if (!cat.id) return;
-            await API.categories.update(cat.id, {
-                name: cat.name,
-                monthly_limit: parseFloat(cat.limit || 0),
-                icon: cat.icon_name,
-                color: cat.color
-            });
-            this.fetchCategories();
-            this.notify('success', "Zaktualizowano kategorię");
+            try {
+                await API.categories.update(cat.id, {
+                    name: cat.name,
+                    monthly_limit: parseFloat(cat.limit || 0),
+                    icon: cat.icon_name,
+                    color: cat.color
+                });
+                this.fetchCategories();
+                this.notify('success', "Zaktualizowano kategorię");
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd aktualizacji kategorii');
+            }
         },
 
-        async addOverride() { await API.settings.addOverride(this.newOverride); this.fetchOverrides(); this.notify('success', 'Dodano'); },
-        async deleteOverride(id) { if(!confirm("Usunąć?")) return; await API.settings.deleteOverride(id); this.fetchOverrides(); this.notify('info', 'Usunięto'); },
-        async changePassword() { if(!this.security.oldPassword || !this.security.newPassword) return this.notify('error', "Wpisz hasła"); try { await API.auth.changePassword(this.security.oldPassword, this.security.newPassword); this.notify('success', "Zmieniono"); this.security.oldPassword = ''; this.security.newPassword = ''; } catch(e) { this.notify('error', "Błąd"); } },
+        async addOverride() {
+            try {
+                await API.settings.addOverride(this.newOverride);
+                this.fetchOverrides();
+                this.notify('success', 'Dodano');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd dodawania daty wypłaty');
+            }
+        },
+        async deleteOverride(id) {
+            if(!confirm("Usunąć?")) return;
+            try {
+                await API.settings.deleteOverride(id);
+                this.fetchOverrides();
+                this.notify('info', 'Usunięto');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania');
+            }
+        },
+        async changePassword() {
+            if(!this.security.oldPassword || !this.security.newPassword) return this.notify('error', "Wpisz hasła");
+            try {
+                await API.auth.changePassword(this.security.oldPassword, this.security.newPassword);
+                this.notify('success', "Zmieniono");
+                this.security.oldPassword = '';
+                this.security.newPassword = '';
+            } catch(e) {
+                this.notify('error', e.message || "Błąd zmiany hasła");
+            }
+        },
         async registerUser() {
             try {
                 const result = await API.auth.generateInvite();
-                this.security.inviteLink = `https://budzet-domowy.pl/register?token=${result.token}`;
+                this.security.inviteLink = `${window.location.origin}/register?token=${result.token}`;
                 this.security.inviteExpires = result.expires_at;
                 this.notify('success', "Link zaproszenia wygenerowany!");
             } catch(e) {
-                this.notify('error', "Błąd generowania zaproszenia");
+                this.notify('error', e.message || "Błąd generowania zaproszenia");
             }
         },
         
@@ -843,10 +1090,20 @@ const app = createApp({
             }
         },
 
-        changePeriod(delta) { this.transitionName = delta > 0 ? 'slide-next' : 'slide-prev'; this.periodOffset += delta; this.fetchData(); },
+        changePeriod(delta) {
+            this.transitionName = delta > 0 ? 'slide-next' : 'slide-prev';
+            this.periodOffset += delta;
+            this.selectedChartSegment = null;
+            this.fetchData();
+        },
         
         async openCategoryDetails(cat) {
             this.selectedCategory = cat;
+            this.categoryTrend = null;
+            if (!cat || !cat.id) {
+                this.categoryModalTab = 'transactions';
+                return;
+            }
             this.categoryModalTab = 'overview';  // Zawsze zaczynaj od overview
             
             // Pobierz trend dla tej kategorii
@@ -857,7 +1114,11 @@ const app = createApp({
                 this.categoryTrend = null;
             }
         },
-        editTxFromModal(tx) { this.selectedCategory = null; this.editTx(tx); },
+        editTxFromModal(tx) {
+            if (this.userRole !== 'admin') return;
+            this.selectedCategory = null;
+            this.editTx(tx);
+        },
         async realizeTxFromModal(tx) { await this.realizeTx(tx); this.selectedCategory = null; },
         copyTx(tx) {
             const catName = (tx.category && tx.category !== '-' && tx.category !== 'Transfer') ? tx.category : '';
@@ -880,35 +1141,32 @@ const app = createApp({
             }
         },
         detectCategory() {
-            if(this.editingTxId) return;
-            
-            const desc = this.newTx.description.toLowerCase();
-            console.log('🔍 detectCategory:', desc);
-            
+            if (this.editingTxId) return;
+            if (this.detectCategoryTimer) clearTimeout(this.detectCategoryTimer);
+
+            const desc = (this.newTx.description || '').trim().toLowerCase();
             if (desc.length < 3) return;
-            
-            // Szukaj w CAŁEJ BAZIE (nie tylko recent):
-            API.transactions.search(`q=${desc}&type=${this.newTx.type}`)
-                .then(data => {
-                    if (data.transactions && data.transactions.length > 0) {
-                        // Pierwsza znaleziona z kategorią:
-                        const match = data.transactions.find(tx =>
-                            tx.category &&
-                            tx.category !== '-' &&
-                            tx.category !== 'Transfer'
-                        );
-                        
-                        if (match) {
-                            console.log('✅ AUTO-KATEGORIA:', match.category);
-                            this.newTx.category_name = match.category;
-                        } else {
-                            console.log('❌ Brak kategorii w wynikach');
+
+            const seq = ++this.detectCategorySeq;
+            const txType = this.newTx.type;
+            this.detectCategoryTimer = setTimeout(() => {
+                const params = new URLSearchParams({ q: desc, type: txType }).toString();
+                API.transactions.search(params)
+                    .then(data => {
+                        if (seq !== this.detectCategorySeq) return;
+                        if (data.transactions && data.transactions.length > 0) {
+                            const match = data.transactions.find(tx =>
+                                tx.category &&
+                                tx.category !== '-' &&
+                                tx.category !== 'Transfer'
+                            );
+                            if (match) {
+                                this.newTx.category_name = match.category;
+                            }
                         }
-                    } else {
-                        console.log('❌ Brak wyników dla:', desc);
-                    }
-                })
-                .catch(e => console.error('Błąd search:', e));
+                    })
+                    .catch(e => console.error('Błąd search:', e));
+            }, 350);
         },
         editTx(tx) {
             // Zapamiętaj gdzie byliśmy, żeby po zapisie/anulowaniu wrócić dokładnie
@@ -961,7 +1219,7 @@ const app = createApp({
         editLoan(loan) { this.editingLoan = { ...loan, total_amount: loan.total, remaining_amount: loan.remaining, monthly_payment: loan.monthly, next_payment_date: loan.next_date }; },
         openFundGoal(goal) { this.fundingGoal = goal; const defaultSource = this.accounts[0]?.id; const defaultTarget = this.savingsAccounts[0]?.id; this.fundData = { source_account_id: defaultSource, target_savings_id: defaultTarget, amount: '' }; },
         openTransferGoal(goal) { this.transferingGoal = goal; this.transferData = { target_goal_id: null, amount: '' }; },
-        openWithdrawGoal(goal) { this.withdrawingGoal = goal; const defaultTarget = this.accounts.find(a => !a.is_savings) || this.accounts[0]; this.withdrawData = { target_account_id: defaultTarget ? defaultTarget.id : null, amount: '' }; },
+        openWithdrawGoal(goal) { this.withdrawingGoal = goal; const defaultTarget = this.accounts.find(a => !a.is_savings) || this.accounts[0]; this.withdrawData = { target_account_id: defaultTarget ? defaultTarget.id : null, amount: '', archive_after: false }; },
 
         async renderChart() {
             const ctxTrend = document.getElementById('trendChart');
@@ -970,5 +1228,21 @@ const app = createApp({
             if (ctxDoughnut) { Charts.renderDoughnutChart(ctxDoughnut, this.expenseCategories, this.chartColors, (segment) => { this.selectedChartSegment = segment; }); }
         }
     },
-    mounted() { if (this.isLoggedIn) this.refreshAllData(); }
+    async mounted() {
+        API.setOnUnauthorized(() => {
+            if (this.isLoggedIn) {
+                this.isLoggedIn = false;
+                this.notify('error', 'Sesja wygasła — zaloguj się ponownie');
+            }
+        });
+        if (this.isLoggedIn) {
+            try {
+                const me = await API.auth.getMe();
+                if (me && me.role) this.userRole = me.role;
+                await this.refreshAllData();
+            } catch (e) {
+                console.error('Błąd inicjalizacji sesji:', e);
+            }
+        }
+    }
 }).mount('#app');

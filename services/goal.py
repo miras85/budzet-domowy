@@ -4,21 +4,31 @@ from fastapi import HTTPException
 from datetime import date
 import models, schemas, utils
 
-def fund_goal(db: Session, goal_id: int, fund: schemas.GoalFund):
+def fund_goal(db: Session, goal_id: int, fund: schemas.GoalFund, user_id: int):
     """Zasila cel z atomową aktualizacją sald i transferów"""
     
-    goal = db.query(models.Goal).filter(models.Goal.id == goal_id).first()
+    goal = db.query(models.Goal).filter(
+        models.Goal.id == goal_id,
+        models.Goal.user_id == user_id
+    ).first()
     if not goal:
         raise HTTPException(status_code=404, detail="Cel nie istnieje")
     
-    source_acc = db.query(models.Account).filter(models.Account.id == fund.source_account_id).first()
+    source_acc = db.query(models.Account).filter(
+        models.Account.id == fund.source_account_id,
+        models.Account.user_id == user_id
+    ).first()
     if not source_acc:
         raise HTTPException(status_code=404, detail="Brak konta źródłowego")
     
     try:
         # Walidacja dostępnych środków (jeśli źródło to konto oszczędnościowe)
         if source_acc.is_savings:
-            reserved = db.query(func.sum(models.Goal.current_amount)).filter(models.Goal.account_id == source_acc.id).scalar()
+            reserved = db.query(func.sum(models.Goal.current_amount)).filter(
+                models.Goal.account_id == source_acc.id,
+                models.Goal.user_id == user_id,
+                models.Goal.is_archived == False
+            ).scalar()
             reserved_amount = float(reserved) if reserved else 0.0
             available = float(source_acc.balance) - reserved_amount
             if fund.amount > available:
@@ -29,9 +39,14 @@ def fund_goal(db: Session, goal_id: int, fund: schemas.GoalFund):
             if not fund.target_savings_id:
                 raise HTTPException(status_code=400, detail="Wymagane wskazanie konta oszczędnościowego")
             
-            target_acc = db.query(models.Account).filter(models.Account.id == fund.target_savings_id).first()
+            target_acc = db.query(models.Account).filter(
+                models.Account.id == fund.target_savings_id,
+                models.Account.user_id == user_id
+            ).first()
             if not target_acc or not target_acc.is_savings:
                 raise HTTPException(status_code=400, detail="Konto docelowe musi być oszczędnościowe")
+            if goal.account_id and target_acc.id != goal.account_id:
+                raise HTTPException(status_code=400, detail="Konto docelowe musi być kontem przypisanym do tego celu")
             
             # Utwórz transakcję transferu
             transfer_tx = models.Transaction(
@@ -71,17 +86,23 @@ def fund_goal(db: Session, goal_id: int, fund: schemas.GoalFund):
         raise HTTPException(status_code=500, detail=f"Błąd zasilania celu: {str(e)}")
         
         
-def withdraw_goal(db: Session, goal_id: int, withdraw: schemas.GoalWithdraw):
+def withdraw_goal(db: Session, goal_id: int, withdraw: schemas.GoalWithdraw, user_id: int):
     """Wypłaca z celu z opcjonalną archiwizacją"""
     
-    goal = db.query(models.Goal).filter(models.Goal.id == goal_id).first()
+    goal = db.query(models.Goal).filter(
+        models.Goal.id == goal_id,
+        models.Goal.user_id == user_id
+    ).first()
     if not goal:
         raise HTTPException(status_code=404, detail="Cel nie istnieje")
     
     if float(goal.current_amount) < withdraw.amount:
         raise HTTPException(status_code=400, detail="Brak wystarczających środków na celu")
     
-    target_acc = db.query(models.Account).filter(models.Account.id == withdraw.target_account_id).first()
+    target_acc = db.query(models.Account).filter(
+        models.Account.id == withdraw.target_account_id,
+        models.Account.user_id == user_id
+    ).first()
     if not target_acc:
         raise HTTPException(status_code=404, detail="Konto docelowe nie istnieje")
 
@@ -97,8 +118,13 @@ def withdraw_goal(db: Session, goal_id: int, withdraw: schemas.GoalWithdraw):
         ))
         
         # Transfer środków jeśli inne konto
-        if goal.account_id != target_acc.id:
-            source_acc = db.query(models.Account).filter(models.Account.id == goal.account_id).first()
+        if goal.account_id and goal.account_id != target_acc.id:
+            source_acc = db.query(models.Account).filter(
+                models.Account.id == goal.account_id,
+                models.Account.user_id == user_id
+            ).first()
+            if not source_acc:
+                raise HTTPException(status_code=404, detail="Konto źródłowe celu nie istnieje")
             
             tx = models.Transaction(
                 amount=withdraw.amount,
@@ -152,10 +178,11 @@ def reconcile_savings_goals(db: Session, user_id: int):
     for acc in savings_accounts:
         balance = float(acc.balance)
 
-        # Cele tego konta, od najnowszego (spójne z finance.py: bez filtra is_archived)
+        # Aktywne cele tego konta, od najnowszego (zarchiwizowane nie rezerwują środków)
         goals = db.query(models.Goal).filter(
             models.Goal.account_id == acc.id,
-            models.Goal.user_id == user_id
+            models.Goal.user_id == user_id,
+            models.Goal.is_archived == False
         ).order_by(models.Goal.id.desc()).all()
 
         reserved = sum(float(g.current_amount or 0) for g in goals)
@@ -188,11 +215,20 @@ def reconcile_savings_goals(db: Session, user_id: int):
     return adjustments
 
 
-def transfer_goal(db: Session, goal_id: int, transfer: schemas.GoalTransfer):
+def transfer_goal(db: Session, goal_id: int, transfer: schemas.GoalTransfer, user_id: int):
     """Transfer między celami z atomową aktualizacją"""
     
-    source = db.query(models.Goal).filter(models.Goal.id == goal_id).first()
-    target = db.query(models.Goal).filter(models.Goal.id == transfer.target_goal_id).first()
+    if goal_id == transfer.target_goal_id:
+        raise HTTPException(status_code=400, detail="Cel źródłowy i docelowy muszą być różne")
+
+    source = db.query(models.Goal).filter(
+        models.Goal.id == goal_id,
+        models.Goal.user_id == user_id
+    ).first()
+    target = db.query(models.Goal).filter(
+        models.Goal.id == transfer.target_goal_id,
+        models.Goal.user_id == user_id
+    ).first()
     
     if not source or not target:
         raise HTTPException(status_code=404, detail="Cel nie istnieje")

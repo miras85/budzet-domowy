@@ -34,6 +34,9 @@ export default {
         </div>
 
         <div class="space-y-4">
+            <div v-if="goals.length === 0" class="glass-panel p-8 rounded-2xl text-center text-slate-400 text-sm">
+                Brak aktywnych celów oszczędnościowych.
+            </div>
             <div v-for="goal in goals" :key="goal.id" class="glass-panel p-5 rounded-2xl border-l-4 border-green-500 relative overflow-hidden">
                 <div class="flex justify-between items-start mb-2 relative z-10">
                     <div>
@@ -55,13 +58,17 @@ export default {
                 </div>
                 <div v-else class="mb-3 text-xs text-blue-400 font-bold text-right relative z-10">Plan na ten miesiąc wykonany 👍</div>
 
-                <div class="flex gap-2 mt-1 relative z-10">
-                    <button v-if="userRole === 'admin'" @click="$emit('open-fund', goal)" class="flex-1 bg-slate-800 py-2 rounded-lg text-xs font-bold text-white border border-slate-700">Zasil</button>
-                    <button v-if="userRole === 'admin'" @click="$emit('open-withdraw', goal)" class="flex-1 bg-slate-800 py-2 rounded-lg text-xs font-bold text-white border border-slate-700">Wypłać</button>
-                    <button v-if="userRole === 'admin'" @click="$emit('open-transfer', goal)" class="flex-1 bg-slate-800 py-2 rounded-lg text-xs font-bold text-white border border-slate-700">Przenieś</button>
-                    <button v-if="userRole === 'admin'" @click="$emit('archive-goal', goal.id)" class="px-3 bg-slate-800 py-2 rounded-lg text-xs font-bold text-yellow-400 border border-slate-700">📦</button>
-                    <button v-if="userRole === 'admin'" @click="$emit('edit-goal', goal)" class="px-3 bg-slate-800 rounded-lg text-blue-400 font-bold border border-slate-700">✎</button>
-                    <button v-if="userRole === 'admin'" @click="$emit('delete-goal', goal.id)" class="px-3 bg-slate-800 rounded-lg text-red-400 font-bold border border-slate-700">×</button>
+                <div v-if="userRole === 'admin'" class="space-y-2 mt-2 relative z-10">
+                    <div class="grid grid-cols-3 gap-2">
+                        <button @click="$emit('open-fund', goal)" class="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs font-bold text-white border border-slate-700 transition-colors">Zasil</button>
+                        <button @click="$emit('open-withdraw', goal)" class="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs font-bold text-white border border-slate-700 transition-colors">Wypłać</button>
+                        <button @click="$emit('open-transfer', goal)" class="bg-slate-800 hover:bg-slate-700 py-2 rounded-lg text-xs font-bold text-white border border-slate-700 transition-colors">Przenieś</button>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button @click="$emit('archive-goal', goal.id)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-bold text-yellow-400 border border-slate-700 transition-colors" title="Archiwizuj cel" aria-label="Archiwizuj cel">📦 Archiwizuj</button>
+                        <button @click="$emit('edit-goal', goal)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-blue-400 font-bold border border-slate-700 transition-colors" title="Edytuj cel" aria-label="Edytuj cel">✎ Edytuj</button>
+                        <button @click="$emit('delete-goal', goal.id)" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-red-400 font-bold border border-slate-700 transition-colors" title="Usuń cel" aria-label="Usuń cel">×</button>
+                    </div>
                 </div>
             </div>
         </div>
