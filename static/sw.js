@@ -1,35 +1,14 @@
-const CACHE_NAME = 'domowy-budzet-v17'; 
+const CACHE_NAME = 'domowy-budzet-v18';
 
 const ASSETS_TO_CACHE = [
-    '/',
-    '/static/style.css',
     '/static/manifest.json',
-    '/static/icon_v2.png',
-    
-    // Lokalne pliki JS
-    '/static/js/main.js',
-    '/static/js/api.js',
-    '/static/js/utils.js',
-    '/static/js/charts.js',
-    
-    // Komponenty
-    '/static/js/components/LoginView.js',
-    '/static/js/components/DashboardView.js',
-    '/static/js/components/AccountsView.js',
-    '/static/js/components/GoalsView.js',
-    '/static/js/components/PaymentsView.js',
-    '/static/js/components/SettingsView.js',
-    '/static/js/components/AddTransactionView.js',
-    '/static/js/components/SearchView.js',
-    '/static/js/components/ImportModal.js',
-    '/static/js/components/TheNavigation.js'
+    '/static/icon_v2.png'
 ];
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
     event.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            console.log('[Service Worker] Caching app shell (v3) - BEZ TAILWIND');
             return cache.addAll(ASSETS_TO_CACHE);
         })
     );
@@ -43,19 +22,29 @@ self.addEventListener('activate', (event) => {
                     return caches.delete(key);
                 }
             }));
-        })
+        }).then(() => self.clients.claim())
     );
-    return self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
+    if (event.request.method !== 'GET') return;
     const url = new URL(event.request.url);
+    if (url.origin !== self.location.origin) return;
     if (url.pathname.startsWith('/api') || url.pathname.startsWith('/token')) {
         return;
     }
+
+    // Network-first: zawsze pobieraj świeżą wersję z serwera po wdrożeniu;
+    // cache służy wyłącznie jako fallback w trybie offline.
     event.respondWith(
-        caches.match(event.request).then((response) => {
-            return response || fetch(event.request);
-        })
+        fetch(event.request)
+            .then((networkResponse) => {
+                if (networkResponse && networkResponse.ok) {
+                    const clone = networkResponse.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+                }
+                return networkResponse;
+            })
+            .catch(() => caches.match(event.request))
     );
 });
