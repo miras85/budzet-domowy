@@ -39,6 +39,10 @@ class Account(Base):
     # żeby przy imporcie nie wołać /details ani /balances dla każdego konta osobno.
     # Salda (dla blokad) pobieramy tylko dla konta z debetem (RÓR) → 1 zapytanie/import.
     enable_banking_uid = Column(String(64), nullable=True)
+    # Ostatnie księgowe saldo (ITBD) pobrane z ING przy imporcie — pozwala wykryć
+    # rozbieżność między saldem w aplikacji a saldem w banku (bez dodatkowych zapytań).
+    bank_booked_balance = Column(DECIMAL(10, 2), nullable=True)
+    bank_balance_updated_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="accounts")
 
@@ -187,5 +191,16 @@ class BankSession(Base):
     last_sync = Column(DateTime, nullable=True)
     sync_count_today = Column(Integer, default=0, nullable=False)
     sync_count_date = Column(Date, nullable=True)
+
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class BankSyncLog(Base):
+    """Historia wywołań synchronizacji/importu ING w kroczącym oknie 24-godzinnym."""
+    __tablename__ = "bank_sync_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    action = Column(String(20), nullable=False)  # 'sync' | 'import'
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     user = relationship("User", foreign_keys=[user_id])

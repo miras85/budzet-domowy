@@ -1,15 +1,15 @@
 import { createApp } from 'https://unpkg.com/vue@3/dist/vue.esm-browser.js';
 import * as Utils from './utils.js';
-import * as API from './api.js?v=62';
+import * as API from './api.js?v=63';
 import * as Charts from './charts.js';
 
 // Import Komponentów
 import LoginView from './components/LoginView.js';
 import DashboardView from './components/DashboardView.js?v=62';
-import AccountsView from './components/AccountsView.js?v=5';
+import AccountsView from './components/AccountsView.js?v=6';
 import GoalsView from './components/GoalsView.js?v=10';
 import PaymentsView from './components/PaymentsView.js?v=6';
-import SettingsView from './components/SettingsView.js?v=60';
+import SettingsView from './components/SettingsView.js?v=61';
 import AddTransactionView from './components/AddTransactionView.js?v=7';
 import SearchView from './components/SearchView.js?v=2';
 import ImportModal from './components/ImportModal.js?v=2';
@@ -69,7 +69,7 @@ const app = createApp({
             showLoanAlerts: false,
             loanAlertsRecentlyDismissed: false,
             
-            goals: [], overrides: [], recurringList: [], duePayments: [],
+            goals: [], overrides: [], recurringList: [], duePayments: [], learnedPatterns: [],
             security: { oldPassword: '', newPassword: '', newUsername: '', newUserPass: '', inviteLink: '', inviteExpires: '' },
             userRole: 'viewer',
             isSubmitting: false,
@@ -95,6 +95,7 @@ const app = createApp({
                 daysUntilExpiry: null,
                 expiringSoon: false,
                 syncsUsed: 0,
+                nextSlotAvailableAt: null,
                 dateFrom: new Date(new Date().setDate(new Date().getDate() - 30)).toISOString().split('T')[0],
                 dateTo: new Date().toISOString().split('T')[0],
                 importing: false,
@@ -914,6 +915,7 @@ const app = createApp({
                 this.banking.validUntil = data.valid_until;
                 this.banking.lastSync = data.last_sync;
                 this.banking.syncsUsed = data.syncs_used_today || 0;
+                this.banking.nextSlotAvailableAt = data.next_slot_available_at || null;
                 this.banking.daysUntilExpiry = data.days_until_expiry ?? null;
                 this.banking.expiringSoon = !!data.expiring_soon;
                 // Świeżość danych: ile dni od ostatniego UDANEGO importu.
@@ -946,6 +948,7 @@ const app = createApp({
                 const data = await API.banking.sync();
                 console.log('Banking sync response:', data);
                 this.banking.syncsUsed = data.syncs_used_today ?? 0;
+                this.banking.nextSlotAvailableAt = data.next_slot_available_at || null;
                 this.banking.previewTransactions = data.preview || [];
                 this.notify('success', `Pobrano ${data.transactions_count || 0} transakcji (podgląd)`);
             } catch(e) {
@@ -960,17 +963,37 @@ const app = createApp({
             this.banking.lastImportResult = '';
             try {
                 const data = await API.banking.import(dateFrom, dateTo);
-                this.banking.lastImportResult = `✅ Zaimportowano: ${data.imported}, pominięto: ${data.skipped}`;
+                this.banking.nextSlotAvailableAt = data.next_slot_available_at || null;
+                const recSuffix = data.recurring_matched > 0 ? `, odhaczono cyklicznych: ${data.recurring_matched}` : '';
+                this.banking.lastImportResult = `✅ Zaimportowano: ${data.imported}, pominięto: ${data.skipped}${recSuffix}`;
                 if (data.complete === false) {
                     this.notify('info', `Import częściowy: zaimportowano ${data.imported} transakcji. Bank przerwał wysyłkę danych w trakcie importu — reszta zostanie dociągnięta przy kolejnym imporcie (ręcznym lub automatycznym o 6:00).`);
                 } else {
-                    this.notify('success', `Zaimportowano ${data.imported} transakcji!`);
+                    this.notify('success', `Zaimportowano ${data.imported} transakcji${recSuffix}!`);
                 }
                 await this.refreshAllData();
             } catch(e) {
                 this.notify('error', e.message || 'Błąd importu');
             } finally {
                 this.banking.importing = false;
+            }
+        },
+
+        async fetchLearnedPatterns() {
+            try {
+                this.learnedPatterns = await API.categories.getPatterns();
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd pobierania reguł kategoryzacji');
+            }
+        },
+
+        async deleteLearnedPattern(id) {
+            try {
+                await API.categories.deletePattern(id);
+                this.learnedPatterns = this.learnedPatterns.filter(p => p.id !== id);
+                this.notify('info', 'Usunięto regułę kategoryzacji');
+            } catch(e) {
+                this.notify('error', e.message || 'Błąd usuwania reguły');
             }
         },
 

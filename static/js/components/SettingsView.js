@@ -1,17 +1,46 @@
 import { ICON_PATHS, COLORS } from '../icons.js?v=51';
 
 export default {
-    props: ['categories', 'overrides', 'newCategoryName', 'newOverride', 'security', 'userRole', 'banking'],
-    emits: ['update:newCategoryName', 'add-category', 'update-category', 'delete-category', 'add-override', 'delete-override', 'change-password', 'register-user', 'banking-connect', 'banking-sync', 'banking-import'],
+    props: ['categories', 'overrides', 'newCategoryName', 'newOverride', 'security', 'userRole', 'banking', 'learnedPatterns'],
+    emits: ['update:newCategoryName', 'add-category', 'update-category', 'delete-category', 'add-override', 'delete-override', 'change-password', 'register-user', 'banking-connect', 'banking-sync', 'banking-import', 'load-patterns', 'delete-pattern'],
     data() {
         return {
             iconPaths: ICON_PATHS,
             colors: COLORS,
             formCat: { id: null, name: '', icon: 'tag', color: '#94a3b8' },
-            showIconPicker: false
+            showIconPicker: false,
+            showPatterns: false,
+            patternSearch: ''
+        }
+    },
+    computed: {
+        filteredPatterns() {
+            const list = this.learnedPatterns || [];
+            const q = (this.patternSearch || '').trim().toLowerCase();
+            if (!q) return list;
+            return list.filter(p =>
+                (p.merchant_token || '').toLowerCase().includes(q) ||
+                (p.category_name || '').toLowerCase().includes(q)
+            );
+        },
+        nextSlotFormatted() {
+            if (!this.banking || !this.banking.nextSlotAvailableAt) return '';
+            const d = new Date(this.banking.nextSlotAvailableAt);
+            if (Number.isNaN(d.getTime())) return '';
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const mo = String(d.getMonth() + 1).padStart(2, '0');
+            return `${hh}:${mm} (${dd}.${mo})`;
         }
     },
     methods: {
+        togglePatterns() {
+            this.showPatterns = !this.showPatterns;
+            if (this.showPatterns) {
+                this.$emit('load-patterns');
+            }
+        },
         handleSubmit() {
             if(!this.formCat.name) return;
             if (this.formCat.id) {
@@ -169,7 +198,7 @@ export default {
                                 </p>
                             </div>
                             <div class="text-right">
-                                <p class="text-xs text-slate-400">Dziś użyto:</p>
+                                <p class="text-xs text-slate-400">Okno 24h:</p>
                                 <p class="text-lg font-bold" :class="banking.syncsUsed >= 4 ? 'text-red-400' : 'text-green-400'">
                                     {{ banking.syncsUsed }}/4
                                 </p>
@@ -221,7 +250,8 @@ export default {
                             {{ banking.syncing ? '⏳ Synchronizuję...' : '🔄 Podgląd (bez importu)' }}
                         </button>
                         <p v-if="banking.syncsUsed >= 4" class="text-xs text-red-400 text-center">
-                            Limit dzienny wyczerpany (licznik zeruje się o północy). ING liczy jednak własny limit w oknie 24 godzin — może odmówić także po północy.
+                            Limit 4 zapytań w ostatnich 24h wyczerpany.
+                            <span v-if="nextSlotFormatted" class="block font-bold mt-0.5">Kolejny dostępny import: {{ nextSlotFormatted }}</span>
                         </p>
                         <p v-if="banking.lastImportResult" class="text-xs text-green-400 text-center mt-2">
                             {{ banking.lastImportResult }}
@@ -245,6 +275,36 @@ export default {
                         <button @click="$emit('banking-connect')" class="w-full bg-orange-600 hover:bg-orange-700 text-white py-2 rounded-lg text-xs font-bold transition-colors">
                             🔗 Połącz z ING Bank Śląski
                         </button>
+                    </div>
+                </div>
+
+                <!-- WYUCZONE REGUŁY KATEGORYZACJI — tylko admin -->
+                <div v-if="userRole === 'admin'" class="glass-panel p-5 rounded-2xl mb-6 border-l-4 border-indigo-500">
+                    <button @click="togglePatterns" class="w-full flex justify-between items-center text-left">
+                        <div>
+                            <h3 class="font-bold text-slate-200">🧠 Wyuczone reguły kategoryzacji</h3>
+                            <p class="text-xs text-slate-400 mt-0.5">Automatyczne dopasowania sprzedawca → kategoria</p>
+                        </div>
+                        <span class="text-slate-400 text-sm font-bold">{{ showPatterns ? '▲' : '▼' }}</span>
+                    </button>
+                    <div v-if="showPatterns" class="mt-4 animate-fade-in">
+                        <input v-model="patternSearch" type="text" placeholder="Szukaj sprzedawcy lub kategorii..." class="input-dark w-full p-2 rounded-lg text-xs mb-3">
+                        <div v-if="filteredPatterns.length === 0" class="text-center text-xs text-slate-500 py-4">
+                            Brak zapisanych reguł
+                        </div>
+                        <div v-else class="space-y-2 max-h-72 overflow-y-auto pr-1">
+                            <div v-for="p in filteredPatterns" :key="p.id" class="flex justify-between items-center bg-slate-800/80 px-3 py-2 rounded-lg border border-slate-700/60 gap-2">
+                                <div class="min-w-0 flex-1">
+                                    <div class="text-xs font-bold text-slate-200 truncate">{{ p.merchant_token }}</div>
+                                    <div class="text-[11px] flex items-center gap-1.5 mt-0.5">
+                                        <span class="w-2 h-2 rounded-full shrink-0" :style="{ backgroundColor: p.category_color }"></span>
+                                        <span class="text-slate-400 truncate">{{ p.category_name }}</span>
+                                        <span class="text-slate-500">• ×{{ p.hit_count }}</span>
+                                    </div>
+                                </div>
+                                <button @click="$emit('delete-pattern', p.id)" class="text-slate-400 hover:text-red-400 px-2 py-1 rounded text-sm font-bold" title="Usuń regułę" aria-label="Usuń regułę">×</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 

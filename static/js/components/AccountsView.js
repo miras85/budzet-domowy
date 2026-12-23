@@ -22,6 +22,14 @@ export default {
                         <div v-if="acc.blocked_funds > 0" class="text-xs text-amber-400 mt-1" title="Blokady kartowe / autoryzacje jeszcze niezaksięgowane (z sald ING)">
                             🔒 Zablokowane środki: {{ formatMoney(acc.blocked_funds) }}
                         </div>
+                        <div v-if="acc.bank_booked_balance !== null && acc.bank_booked_balance !== undefined" class="text-xs mt-1">
+                            <span v-if="Math.abs(acc.balance_diff) >= 0.01" class="text-amber-400 font-semibold">
+                                ⚠️ Różnica vs ING: {{ acc.balance_diff > 0 ? '+' : '' }}{{ formatMoney(acc.balance_diff) }} (w banku: {{ formatMoney(acc.bank_booked_balance) }})
+                            </span>
+                            <span v-else class="text-emerald-400/90">
+                                ✓ Saldo zgodne z ING
+                            </span>
+                        </div>
                     </div>
                     <div class="flex gap-2">
                         <!-- Import CSV ukryty: podstawowa ścieżka to ING (Enable Banking).

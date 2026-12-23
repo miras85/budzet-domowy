@@ -90,6 +90,32 @@ def connect_bank(
     return {"auth_url": auth_url}
 
 
+def _get_24h_quota(db: Session, user_id: int) -> tuple:
+    """Zwraca (used_24h, remaining_24h, next_slot_available_at_iso) dla kroczącego okna 24h."""
+    cutoff = datetime.utcnow() - timedelta(hours=24)
+    recent = db.query(models.BankSyncLog).filter(
+        models.BankSyncLog.user_id == user_id,
+        models.BankSyncLog.created_at >= cutoff,
+    ).order_by(models.BankSyncLog.created_at.asc()).all()
+    used = len(recent)
+    remaining = max(0, 4 - used)
+    next_slot_iso = None
+    if used >= 4:
+        next_dt = recent[0].created_at + timedelta(hours=24)
+        next_slot_iso = next_dt.replace(tzinfo=timezone.utc).isoformat()
+    return used, remaining, next_slot_iso
+
+
+def _record_sync_log(db: Session, user_id: int, action: str) -> None:
+    """Rejestruje wywołanie banku w bank_sync_logs i czyści wpisy starsze niż 7 dni."""
+    now_utc_naive = datetime.utcnow()
+    db.add(models.BankSyncLog(user_id=user_id, action=action, created_at=now_utc_naive))
+    db.query(models.BankSyncLog).filter(
+        models.BankSyncLog.user_id == user_id,
+        models.BankSyncLog.created_at < now_utc_naive - timedelta(days=7),
+    ).delete(synchronize_session=False)
+
+
 def _parse_session_valid_until(session_data: dict) -> datetime:
     """Odczytuje realną datę wygaśnięcia sesji z odpowiedzi Enable Banking (UTC).
     Jeśli bank nie zwróci pola access.valid_until, bezpieczny fallback to 90 dni."""
@@ -177,16 +203,13 @@ def get_banking_status(
             "last_sync": None,
             "syncs_used_today": 0,
             "syncs_remaining_today": 4,
+            "next_slot_available_at": None,
             "days_until_expiry": None,
             "expiring_soon": False
         }
 
-    # Licznik dzienny z resetem na nowy dzień (bez zapisu do bazy — tylko odczyt)
-    today = datetime.now().date()
-    if session.sync_count_date == today:
-        syncs_used = session.sync_count_today or 0
-    else:
-        syncs_used = 0
+    # Realne kroczące okno 24-godzinne (zgodne z limitem PSD2 ING)
+    syncs_used, syncs_remaining, next_slot_iso = _get_24h_quota(db, owner_id)
 
     # Wygaśnięcie wykrywane PROAKTYWNIE po dacie (valid_until), nie tylko po
     # fakcie (CLOSED_SESSION z banku) — patrz _check_and_mark_expiry. Dzięki
@@ -215,7 +238,8 @@ def get_banking_status(
         "valid_until": str(session.valid_until) if session.valid_until else None,
         "last_sync": str(session.last_sync) if session.last_sync else None,
         "syncs_used_today": syncs_used,
-        "syncs_remaining_today": max(0, 4 - syncs_used),
+        "syncs_remaining_today": syncs_remaining,
+        "next_slot_available_at": next_slot_iso,
         "days_until_expiry": days_until_expiry,
         "expiring_soon": expiring_soon
     }
@@ -258,18 +282,13 @@ def sync_transactions(
                 detail=f"Poczekaj jeszcze {wait} sekund przed kolejnym zapytaniem (ochrona przed spam)."
             )
 
-    # Throttling PSD2 — max 4 dostępy do banku / 24h (wspólny licznik z /import)
-    today = datetime.now().date()
-    if session.sync_count_date == today:
-        if session.sync_count_today >= 4:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Limit ING: maksymalnie 4 dostępy do banku dziennie (import i podgląd łącznie). Użyto: {session.sync_count_today}/4. Licznik aplikacji zeruje się o północy, ale ING liczy własny limit w oknie 24 godzin — może odmówić także po północy, jeśli wczorajsze zapytania jeszcze nie 'wygasły'."
-            )
-    else:
-        # Nowy dzień — reset licznika
-        session.sync_count_today = 0
-        session.sync_count_date = today
+    # Throttling PSD2 — max 4 dostępy do banku w kroczącym oknie 24h (wspólny licznik z /import)
+    used_24h, _, next_slot_iso = _get_24h_quota(db, current_user.id)
+    if used_24h >= 4:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Limit ING: maksymalnie 4 dostępy w oknie 24 godzin (import i podgląd łącznie). Użyto: {used_24h}/4."
+        )
 
     # Zapisz próbę NATYCHMIAST (dla debounce, w pamięci) — niezależnie od wyniku
     _last_sync_attempt_at[session.id] = now_utc
@@ -305,18 +324,21 @@ def sync_transactions(
             db=db, user_id=current_user.id
         )
 
-        # SUKCES — zwiększ licznik dzienny + samonaprawa statusu (gdyby był
-        # wcześniej oznaczony jako "expired", a jednak przeszło — odblokuj).
-        session.sync_count_today = (session.sync_count_today or 0) + 1
+        # SUKCES — zapisz wywołanie w oknie 24h + samonaprawa statusu
+        _record_sync_log(db, current_user.id, "sync")
+        today = datetime.now().date()
+        session.sync_count_today = (session.sync_count_today or 0) + 1 if session.sync_count_date == today else 1
         session.sync_count_date = today
         session.status = "active"
         db.commit()
 
+        used_after, rem_after, next_slot_after = _get_24h_quota(db, current_user.id)
         return {
             "status": "synced",
             "transactions_count": len(parsed),
-            "syncs_used_today": session.sync_count_today,
-            "syncs_remaining_today": 4 - session.sync_count_today,
+            "syncs_used_today": used_after,
+            "syncs_remaining_today": rem_after,
+            "next_slot_available_at": next_slot_after,
             "preview": parsed[:5]
         }
 
@@ -356,27 +378,13 @@ def import_transactions(
             detail="Sesja bankowa wygasła — połącz ponownie z ING w Ustawieniach."
         )
 
-    # Throttling PSD2 — WSPÓLNY dzienny budżet 4 dostępy/24h (RTS 2018/389
-    # art. 36(5)(b); EBA Q&A 2018_4210: limit liczy się PER-DOSTĘP, nie per-endpoint).
-    # Jeden import = jeden "dostęp" (transakcje + ewentualnie saldo w jednym oknie),
-    # tak samo jak /sync. Cap egzekwujemy TU — wcześniej brakowało go w imporcie,
-    # przez co powtarzane importy tego samego dnia po cichu wyczerpywały budżet ING
-    # i kończyły się 429. Licznik jest wspólny z /sync (sync_count_today).
-    today = datetime.now().date()
-    if session.sync_count_date == today:
-        if (session.sync_count_today or 0) >= 4:
-            raise HTTPException(
-                status_code=429,
-                detail=(f"Limit ING: maksymalnie 4 dostępy do banku dziennie "
-                        f"(import i podgląd łącznie). Użyto: {session.sync_count_today}/4. "
-                        f"Licznik aplikacji zeruje się o północy, ale ING liczy własny "
-                        f"limit w oknie 24 godzin — może odmówić także po północy, jeśli "
-                        f"wczorajsze zapytania jeszcze nie 'wygasły'.")
-            )
-    else:
-        # Nowy dzień — reset wspólnego licznika
-        session.sync_count_today = 0
-        session.sync_count_date = today
+    # Throttling PSD2 — WSPÓLNY budżet 4 dostępy w kroczącym oknie 24h
+    used_24h, _, _ = _get_24h_quota(db, current_user.id)
+    if used_24h >= 4:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Limit ING: maksymalnie 4 dostępy w oknie 24 godzin (import i podgląd łącznie). Użyto: {used_24h}/4."
+        )
 
     try:
         accounts = banking_service.get_session_accounts(session.session_id)
@@ -444,6 +452,9 @@ def import_transactions(
                 info = banking_service.compute_blocked_funds(balances, overdraft_limit=limit)
                 if info["blocked"] is not None:
                     ror_account.blocked_funds = info["blocked"]
+                if info["booked"] is not None:
+                    ror_account.bank_booked_balance = info["booked"]
+                    ror_account.bank_balance_updated_at = datetime.now()
                 print(f"[BLOCKED] konto_id={ror_account.id} ({ror_account.name}): "
                       f"booked={info['booked']}({info['booked_type']}) "
                       f"available={info['available']}({info['avail_type']}) "
@@ -460,6 +471,7 @@ def import_transactions(
 
         imported = 0
         skipped = 0
+        newly_imported_txs = []
         from utils import update_balance
 
         print(f"[IMPORT] Zakres {date_from} → {date_to}: "
@@ -530,6 +542,7 @@ def import_transactions(
             )
 
             imported += 1
+            newly_imported_txs.append(new_tx)
             print(f"[IMPORT] ADD ref={ref!r} {tx_data['date']} "
                   f"{tx_data['amount']} {tx_data['type']} {tx_data['description'][:40]!r}")
 
@@ -539,7 +552,12 @@ def import_transactions(
         from services.goal import reconcile_savings_goals
         goal_adjustments = reconcile_savings_goals(db, current_user.id)
 
-        # Zwiększ licznik dzienny (import też zużywa limit ING) z resetem na nowy dzień
+        # Automatyczne odhaczanie płatności cyklicznych pasujących do zaimportowanych wydatków
+        from services.recurring_matcher import match_recurring_after_import
+        recurring_matches = match_recurring_after_import(db, current_user.id, newly_imported_txs)
+
+        # Zapisz wywołanie w kroczącym oknie 24h (oraz utrzymaj stary licznik dla kompatybilności)
+        _record_sync_log(db, current_user.id, "import")
         today = datetime.now().date()
         if session.sync_count_date != today:
             session.sync_count_today = 0
@@ -562,14 +580,17 @@ def import_transactions(
         session.status = "active"  # samonaprawa, gdyby wcześniej był "expired"
         db.commit()
 
+        used_after, rem_after, next_slot_after = _get_24h_quota(db, current_user.id)
         return {
             "status": "imported",
             "imported": imported,
             "skipped": skipped,
             "total": len(parsed),
             "goals_adjusted": len(goal_adjustments),
-            "syncs_used_today": session.sync_count_today,
-            "syncs_remaining_today": max(0, 4 - session.sync_count_today),
+            "recurring_matched": len(recurring_matches),
+            "syncs_used_today": used_after,
+            "syncs_remaining_today": rem_after,
+            "next_slot_available_at": next_slot_after,
             "period": f"{date_from} → {date_to}",
             "complete": import_complete
         }

@@ -388,11 +388,16 @@ def get_accounts(db: Session = Depends(database.get_db), current_user: models.Us
                 models.Goal.is_archived == False
             ).scalar()
             reserved = float(res_val) if res_val else 0.0
+        bank_booked = float(acc.bank_booked_balance) if acc.bank_booked_balance is not None else None
+        balance_diff = round(float(acc.balance) - bank_booked, 2) if bank_booked is not None else None
         result.append({"id": acc.id, "name": acc.name, "type": acc.type,
             "balance": float(acc.balance), "is_savings": acc.is_savings,
             "available": float(acc.balance) - reserved,
             "blocked_funds": float(acc.blocked_funds or 0),
-            "overdraft_limit": float(acc.overdraft_limit or 0)})
+            "overdraft_limit": float(acc.overdraft_limit or 0),
+            "bank_booked_balance": bank_booked,
+            "bank_balance_updated_at": str(acc.bank_balance_updated_at) if acc.bank_balance_updated_at else None,
+            "balance_diff": balance_diff})
     return result
 
 @router.post("/accounts")
@@ -530,3 +535,43 @@ def get_category_trend(cat_id: int, db: Session = Depends(database.get_db), curr
     suggested_limit = average * 1.1 if average > 0 else 0.0
     return {"category_name": category.name, "trend": data, "average": average,
         "suggested_limit": suggested_limit, "current_limit": float(category.monthly_limit)}
+
+
+# --- WYUCZONE REGUŁY KATEGORYZACJI ---
+@router.get("/categorization/patterns")
+def get_learned_patterns(db: Session = Depends(database.get_db), current_user: models.User = Depends(database.get_current_user)):
+    owner_id = database.get_data_owner_id(current_user, db)
+    rows = db.query(models.LearnedPattern, models.Category).join(
+        models.Category, models.LearnedPattern.category_id == models.Category.id
+    ).filter(
+        models.LearnedPattern.user_id == owner_id
+    ).order_by(
+        models.LearnedPattern.hit_count.desc(),
+        models.LearnedPattern.updated_at.desc()
+    ).all()
+    return [
+        {
+            "id": p.id,
+            "merchant_token": p.merchant_token,
+            "category_id": p.category_id,
+            "category_name": c.name,
+            "category_color": c.color or "#94a3b8",
+            "hit_count": p.hit_count,
+            "updated_at": str(p.updated_at) if p.updated_at else None,
+        }
+        for p, c in rows
+    ]
+
+
+@router.delete("/categorization/patterns/{pattern_id}")
+def delete_learned_pattern(pattern_id: int, db: Session = Depends(database.get_db), current_user: models.User = Depends(database.require_admin)):
+    owner_id = database.get_data_owner_id(current_user, db)
+    pattern = db.query(models.LearnedPattern).filter(
+        models.LearnedPattern.id == pattern_id,
+        models.LearnedPattern.user_id == owner_id
+    ).first()
+    if not pattern:
+        raise HTTPException(status_code=404, detail="Reguła nie istnieje")
+    db.delete(pattern)
+    db.commit()
+    return {"status": "deleted"}

@@ -182,7 +182,9 @@ export const categories = {
             return (await authFetch(`/api/categories/${id}/trend`)).json();
         },
     async update(id, data) { return authFetch(`/api/categories/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); },
-    async delete(id) { return authFetch(`/api/categories/${id}`, { method: 'DELETE' }); }
+    async delete(id) { return authFetch(`/api/categories/${id}`, { method: 'DELETE' }); },
+    async getPatterns() { return (await authFetch('/api/categorization/patterns')).json(); },
+    async deletePattern(id) { return authFetch(`/api/categorization/patterns/${id}`, { method: 'DELETE' }); }
 };
 
 export const settings = {
