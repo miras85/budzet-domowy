@@ -388,14 +388,17 @@ def get_accounts(db: Session = Depends(database.get_db), current_user: models.Us
                 models.Goal.is_archived == False
             ).scalar()
             reserved = float(res_val) if res_val else 0.0
+        overdraft = float(acc.overdraft_limit or 0)
         bank_booked = float(acc.bank_booked_balance) if acc.bank_booked_balance is not None else None
-        balance_diff = round(float(acc.balance) - bank_booked, 2) if bank_booked is not None else None
+        bank_expected = round(bank_booked + overdraft, 2) if bank_booked is not None else None
+        balance_diff = round(float(acc.balance) - bank_expected, 2) if bank_expected is not None else None
         result.append({"id": acc.id, "name": acc.name, "type": acc.type,
             "balance": float(acc.balance), "is_savings": acc.is_savings,
             "available": float(acc.balance) - reserved,
             "blocked_funds": float(acc.blocked_funds or 0),
-            "overdraft_limit": float(acc.overdraft_limit or 0),
+            "overdraft_limit": overdraft,
             "bank_booked_balance": bank_booked,
+            "bank_expected_balance": bank_expected,
             "bank_balance_updated_at": str(acc.bank_balance_updated_at) if acc.bank_balance_updated_at else None,
             "balance_diff": balance_diff})
     return result

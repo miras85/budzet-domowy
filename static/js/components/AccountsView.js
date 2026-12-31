@@ -24,7 +24,7 @@ export default {
                         </div>
                         <div v-if="acc.bank_booked_balance !== null && acc.bank_booked_balance !== undefined" class="text-xs mt-1">
                             <span v-if="Math.abs(acc.balance_diff) >= 0.01" class="text-amber-400 font-semibold">
-                                ⚠️ Różnica vs ING: {{ acc.balance_diff > 0 ? '+' : '' }}{{ formatMoney(acc.balance_diff) }} (w banku: {{ formatMoney(acc.bank_booked_balance) }})
+                                ⚠️ Różnica vs ING: {{ acc.balance_diff > 0 ? '+' : '' }}{{ formatMoney(acc.balance_diff) }} (w banku: {{ formatMoney(acc.bank_expected_balance ?? acc.bank_booked_balance) }})
                             </span>
                             <span v-else class="text-emerald-400/90">
                                 ✓ Saldo zgodne z ING
