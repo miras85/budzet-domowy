@@ -1,7 +1,23 @@
 """Automatyczne parowanie zaimportowanych transakcji z regułami płatności cyklicznych."""
+from datetime import date, datetime
 import re
 from sqlalchemy.orm import Session
 import models, utils
+
+
+def _to_date(val):
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        try:
+            return date.fromisoformat(val[:10])
+        except ValueError:
+            return None
+    return None
 
 
 def _extract_tokens(text: str) -> list:
@@ -42,10 +58,12 @@ def _rule_matches_tx(rule: models.RecurringTransaction, tx: models.Transaction) 
 
 
 def _period_for_date(db: Session, user_id: int, tx_date):
-    for offset in (0, -1, 1):
-        start, end = utils.get_billing_period(db, offset, user_id=user_id)
-        if start <= tx_date <= end:
-            return start, end
+    d = _to_date(tx_date)
+    if d is not None:
+        for offset in (0, -1, 1):
+            start, end = utils.get_billing_period(db, offset, user_id=user_id)
+            if start <= d <= end:
+                return start, end
     return utils.get_billing_period(db, 0, user_id=user_id)
 
 
@@ -74,15 +92,19 @@ def match_recurring_after_import(db: Session, user_id: int, imported_txs: list) 
     for tx in imported_txs:
         if tx.type != "expense":
             continue
-        period_start, period_end = _period_for_date(db, user_id, tx.date)
+        tx_date = _to_date(tx.date)
+        if tx_date is None:
+            continue
+        period_start, period_end = _period_for_date(db, user_id, tx_date)
 
         for rule in rules:
-            if rule.last_run_date and period_start <= rule.last_run_date <= period_end:
+            last_run = _to_date(rule.last_run_date)
+            if last_run and period_start <= last_run <= period_end:
                 continue
             if not _rule_matches_tx(rule, tx):
                 continue
 
-            rule.last_run_date = tx.date
+            rule.last_run_date = tx_date
 
             # Usuń ewentualny planowany odpowiednik z tego cyklu (nie rusza salda,
             # bo planowane nie zmieniają account.balance).

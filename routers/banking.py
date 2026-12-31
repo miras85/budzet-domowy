@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 import database, models
 from services import banking as banking_service
 from services.banking import parse_ing_transactions
@@ -480,6 +480,9 @@ def import_transactions(
 
         for tx_data in parsed:
             ref = tx_data.get("reference") or ""
+            tx_date = tx_data.get("date")
+            if isinstance(tx_date, str) and tx_date:
+                tx_date = date.fromisoformat(tx_date[:10])
 
             # Deduplikacja.
             # entry_reference (np. 'D202607220000004' = D+RRRRMMDD+dzienny numer)
@@ -503,7 +506,7 @@ def import_transactions(
             else:
                 existing = db.query(models.Transaction).filter(
                     models.Transaction.account_id == tx_data["account_id"],
-                    models.Transaction.date == tx_data["date"],
+                    models.Transaction.date == tx_date,
                     models.Transaction.amount == tx_data["amount"],
                     models.Transaction.type == tx_data["type"],
                     models.Transaction.description == tx_data["description"],
@@ -513,12 +516,12 @@ def import_transactions(
             if existing:
                 skipped += 1
                 print(f"[IMPORT] SKIP duplikat ref={ref!r} istn_ref={existing.bank_reference!r} "
-                      f"{tx_data['date']} {tx_data['amount']} {tx_data['type']} "
+                      f"{tx_date} {tx_data['amount']} {tx_data['type']} "
                       f"{tx_data['description'][:40]!r}")
                 continue
 
             new_tx = models.Transaction(
-                date=tx_data["date"],
+                date=tx_date,
                 amount=tx_data["amount"],
                 description=tx_data["description"],
                 type=tx_data["type"],
